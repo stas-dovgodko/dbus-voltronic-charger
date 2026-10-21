@@ -38,6 +38,9 @@ allow_mode_writes = false
 # priority and no previous enabled value was observed. 0=utility first,
 # 1=solar first, 2=solar and utility. Empty rejects the ambiguous request.
 enabled_charger_source_priority =
+# Safe default: the custom GUI page is read-only. Enable only for intentional
+# QPIRI/QFLAG changes; every write requires ACK and matching read-back.
+allow_setting_writes = false
 
 [device]
 model = Voltronic PI30 Charger

@@ -4,6 +4,8 @@ set -eu
 APP_NAME="dbus-voltronic-charger"
 APP_DIR="/data/apps/$APP_NAME"
 SERVICE_LINK="/service/$APP_NAME"
+GUI_APP_LINK="/data/apps/enabled/$APP_NAME"
+PANEL_WEB_ROOT="/var/www/venus/gui-v2/voltronic-panel"
 SOURCE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -46,7 +48,8 @@ if [ "$SOURCE_DIR" != "$APP_DIR" ]; then
     fi
 
     mkdir -p "$APP_DIR/voltronic_charger" "$APP_DIR/tests" \
-        "$APP_DIR/service/log"
+        "$APP_DIR/service/log" "$APP_DIR/gui-v2" "$APP_DIR/panel" \
+        "$APP_DIR/gui-v2-source/VoltronicCharger"
     for file in "$SOURCE_DIR"/voltronic_charger/*.py; do
         cp "$file" "$APP_DIR/voltronic_charger/"
     done
@@ -63,6 +66,12 @@ if [ "$SOURCE_DIR" != "$APP_DIR" ]; then
     cp "$SOURCE_DIR/uninstall.sh" "$APP_DIR/uninstall.sh"
     cp "$SOURCE_DIR/serial-port.sh" "$APP_DIR/serial-port.sh"
     cp "$SOURCE_DIR/service/run" "$APP_DIR/service/run"
+    cp "$SOURCE_DIR/panel/index.html" "$APP_DIR/panel/index.html"
+    cp "$SOURCE_DIR/gui-v2-source/VoltronicCharger/VoltronicCharger.qml" \
+        "$APP_DIR/gui-v2-source/VoltronicCharger/VoltronicCharger.qml"
+    if [ -f "$SOURCE_DIR/gui-v2/VoltronicCharger.json" ]; then
+        cp "$SOURCE_DIR/gui-v2/VoltronicCharger.json" "$APP_DIR/gui-v2/"
+    fi
     cp "$SOURCE_DIR/service/log/run" "$APP_DIR/service/log/run"
 fi
 
@@ -72,6 +81,62 @@ if [ ! -f "$APP_DIR/config.ini" ]; then
 else
     echo "Preserved existing $APP_DIR/config.ini"
 fi
+
+install_web_panel() {
+    if [ -d "/var/www/venus/gui-v2" ] \
+        && mkdir -p "$PANEL_WEB_ROOT" 2>/dev/null \
+        && cp -R "$APP_DIR/panel/." "$PANEL_WEB_ROOT/"; then
+        touch "$PANEL_WEB_ROOT/.voltronic-panel"
+        echo "Installed standalone panel at /gui-v2/voltronic-panel/."
+    else
+        echo "Existing Venus web root is unavailable; standalone panel was not installed." >&2
+    fi
+}
+
+install_web_panel
+
+install_gui_v2_plugin() {
+    compiler="/opt/victronenergy/gui-v2/gui-v2-plugin-compiler.py"
+    plugin_source="$APP_DIR/gui-v2-source/VoltronicCharger"
+    plugin_json="$plugin_source/VoltronicCharger.json"
+    plugin_output="$APP_DIR/gui-v2/VoltronicCharger.json"
+
+    if [ -f "$compiler" ] && [ -x /usr/bin/python3 ]; then
+        if (cd "$plugin_source" && /usr/bin/python3 "$compiler" \
+            --name VoltronicCharger \
+            --version 0.8.2 \
+            --min-required-version v1.2.13 \
+            --devicelist 0xF0A2 VoltronicCharger.qml "Voltronic inverter settings"); then
+            cp "$plugin_json" "$plugin_output"
+        elif [ ! -f "$plugin_output" ]; then
+            echo "GUI v2 plugin compilation failed." >&2
+        fi
+    elif [ ! -f "$plugin_output" ]; then
+        echo "GUI v2 plugin compiler is unavailable on this Venus OS image." >&2
+    fi
+
+    if [ ! -f "$plugin_output" ]; then
+        echo "The generic charger page remains available without the custom page." >&2
+        return
+    fi
+
+    mkdir -p /data/apps/enabled
+    if [ -e "$GUI_APP_LINK" ] && [ ! -L "$GUI_APP_LINK" ]; then
+        echo "Leaving foreign GUI application path untouched: $GUI_APP_LINK" >&2
+        return
+    fi
+    if [ -L "$GUI_APP_LINK" ]; then
+        if [ "$(readlink -f "$GUI_APP_LINK")" != "$(readlink -f "$APP_DIR")" ]; then
+            echo "Leaving foreign GUI application symlink untouched: $GUI_APP_LINK" >&2
+            return
+        fi
+    else
+        ln -s "$APP_DIR" "$GUI_APP_LINK"
+    fi
+    echo "Installed the GUI v2 Voltronic Device List plugin."
+}
+
+install_gui_v2_plugin
 
 chmod 755 "$APP_DIR/install.sh" "$APP_DIR/activate.sh" \
     "$APP_DIR/deactivate.sh" "$APP_DIR/uninstall.sh" \

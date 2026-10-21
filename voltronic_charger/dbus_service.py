@@ -17,6 +17,54 @@ CHARGER_STATE_OFF = 0
 CHARGER_STATE_BULK = 3
 
 
+PRODUCT_ID = 0xF0A2
+
+OPERATING_SETTINGS = (
+    ("output_frequency", "/Settings/OutputFrequency", "output_rating_frequency", "Hz", 0),
+    ("battery_recharge_voltage", "/Settings/BatteryRechargeVoltage", "battery_recharge_voltage", "V", 1),
+    ("battery_cutoff_voltage", "/Settings/BatteryCutoffVoltage", "battery_cutoff_voltage", "V", 1),
+    ("battery_bulk_voltage", "/Settings/BatteryBulkVoltage", "battery_bulk_voltage", "V", 1),
+    ("battery_float_voltage", "/Settings/BatteryFloatVoltage", "battery_float_voltage", "V", 1),
+    ("battery_type", "/Settings/BatteryType", "battery_type", "", 0),
+    ("input_voltage_range", "/Settings/InputVoltageRange", "input_voltage_range", "", 0),
+    ("output_source_priority", "/Settings/OutputSourcePriority", "output_source_priority", "", 0),
+    ("charger_source_priority", "/Settings/ChargerSourcePriority", "charger_source_priority", "", 0),
+    ("output_mode", "/Settings/OutputMode", "output_mode", "", 0),
+    ("battery_redischarge_voltage", "/Settings/BatteryRedischargeVoltage", "battery_redischarge_voltage", "V", 1),
+    ("pv_ok_condition", "/Settings/PvOkCondition", "pv_ok_condition", "", 0),
+    ("pv_power_balance", "/Settings/PvPowerBalance", "pv_power_balance", "", 0),
+    ("operation_logic", "/Settings/OperationLogic", "operation_logic", "", 0),
+)
+
+FLAG_SETTINGS = (
+    ("buzzer_enabled", "/Settings/BuzzerEnabled", "buzzer_enabled"),
+    ("standby_buzzer_enabled", "/Settings/StandbyBuzzerEnabled", "standby_buzzer_enabled"),
+    ("overload_bypass_enabled", "/Settings/OverloadBypassEnabled", "overload_bypass_enabled"),
+    ("wide_ac_input_enabled", "/Settings/WideAcInputEnabled", "wide_ac_input_enabled"),
+    ("power_saving_enabled", "/Settings/PowerSavingEnabled", "power_saving_enabled"),
+    ("lcd_reset_enabled", "/Settings/LcdResetEnabled", "lcd_reset_enabled"),
+    ("overload_restart_enabled", "/Settings/OverloadRestartEnabled", "overload_restart_enabled"),
+    ("over_temperature_restart_enabled", "/Settings/OverTemperatureRestartEnabled", "over_temperature_restart_enabled"),
+    ("backlight_enabled", "/Settings/BacklightEnabled", "backlight_enabled"),
+    ("primary_source_interrupt_alarm_enabled", "/Settings/PrimarySourceInterruptAlarmEnabled", "primary_source_interrupt_alarm_enabled"),
+    ("fault_code_record_enabled", "/Settings/FaultCodeRecordEnabled", "fault_code_record_enabled"),
+)
+
+RATING_PATHS = (
+    ("/Ratings/OutputVoltage", "output_rating_voltage", "V", 1),
+    ("/Ratings/MaximumCvChargeTime", "maximum_cv_charge_time", "min", 0),
+    ("/Ratings/GridVoltage", "grid_rating_voltage", "V", 1),
+    ("/Ratings/GridCurrent", "grid_rating_current", "A", 1),
+    ("/Ratings/OutputCurrent", "output_rating_current", "A", 1),
+    ("/Ratings/OutputApparentPower", "output_apparent_power_rating", "VA", 0),
+    ("/Ratings/OutputActivePower", "output_active_power_rating", "W", 0),
+    ("/Ratings/BatteryVoltage", "battery_rating_voltage", "V", 1),
+    ("/Ratings/MaximumParallelUnits", "maximum_parallel_units", "", 0),
+    ("/Ratings/MachineType", "machine_type", "", 0),
+    ("/Ratings/Topology", "topology", "", 0),
+)
+
+
 def _load_vedbus():
     velib_path = os.environ.get(
         "VELIB_PYTHON", "/opt/victronenergy/dbus-systemcalc-py/ext/velib_python"
@@ -53,6 +101,7 @@ class ChargerDbusService:
         current_limit_writer=None,
         ac_input_current_limit_writer=None,
         mode_writer=None,
+        setting_writer=None,
         bus=None,
     ):
         VeDbusService = _load_vedbus()
@@ -88,9 +137,15 @@ class ChargerDbusService:
         self._add("/DriverVersion", __version__)
         self._add("/Connected", 0)
         self._add("/NrOfOutputs", 1)
+        self._add("/ProductId", PRODUCT_ID)
         self._add("/Dc/0/Voltage", None, _format_value("V", 2))
         self._add("/Dc/0/Current", None, _format_value("A", 1))
         self._add("/Dc/0/Power", None, _format_value("W", 0))
+        self._add("/Soc", None, _format_value("%", 0))
+        self._add("/Temperature", None, _format_value("C", 1))
+        self._add("/Pv/0/V", None, _format_value("V", 1))
+        self._add("/Pv/0/I", None, _format_value("A", 1))
+        self._add("/Pv/0/P", None, _format_value("W", 0))
         self._add("/Ac/In/L1/V", None, _format_value("V", 1))
         self._add("/Ac/In/L1/F", None, _format_value("Hz", 1))
         self._add("/Ac/In/L1/I", None, _format_value("A", 1))
@@ -135,6 +190,18 @@ class ChargerDbusService:
         self._add("/Protocol/ReportedBatteryChargingCurrent", None)
         self._add("/Protocol/PvInputCurrentForBattery", None)
         self._add("/Protocol/PvChargingPower", None)
+        self._add("/Protocol/BusVoltage", None)
+        self._add("/Protocol/BatteryDischargeCurrent", None)
+        self._add("/Protocol/SccBatteryVoltage", None)
+        self._add("/Protocol/StatusBits", None)
+        self._add("/Protocol/ExtendedStatusBits", None)
+        self._add("/Protocol/BatteryVoltageOffset10mV", None)
+        self._add("/Protocol/EepromVersion", None)
+        self._add("/Protocol/SettingsWritesEnabled", int(setting_writer is not None))
+        self._add(
+            "/Protocol/FlagSettingsAvailable",
+            int(capabilities is not None and capabilities.flags is not None),
+        )
         self._add("/Protocol/AcInputPowerEstimated", 1)
         self._add(
             "/Protocol/SelfConsumptionWatts",
@@ -190,6 +257,49 @@ class ChargerDbusService:
                 else None
             ),
         )
+        settings = (
+            capabilities.settings
+            if capabilities is not None and capabilities.settings is not None
+            else None
+        )
+        for name, path, attribute, unit, decimals in OPERATING_SETTINGS:
+            formatter = _format_value(unit, decimals) if unit else None
+            callback = (
+                (lambda _path, value, setting_name=name: setting_writer(
+                    setting_name, value
+                ))
+                if setting_writer is not None
+                else None
+            )
+            self._add(
+                path,
+                getattr(settings, attribute) if settings is not None else None,
+                formatter,
+                writeable=setting_writer is not None,
+                onchange=callback,
+            )
+        flags = capabilities.flags if capabilities is not None else None
+        for name, path, attribute in FLAG_SETTINGS:
+            callback = (
+                (lambda _path, value, setting_name=name: setting_writer(
+                    setting_name, value
+                ))
+                if setting_writer is not None
+                else None
+            )
+            self._add(
+                path,
+                getattr(flags, attribute) if flags is not None else None,
+                writeable=setting_writer is not None,
+                onchange=callback,
+            )
+        for path, attribute, unit, decimals in RATING_PATHS:
+            formatter = _format_value(unit, decimals) if unit else None
+            self._add(
+                path,
+                getattr(settings, attribute) if settings is not None else None,
+                formatter,
+            )
         self._service.register()
 
     def _add(
@@ -260,6 +370,28 @@ class ChargerDbusService:
                 else None
             ),
         )
+        settings = (
+            capabilities.settings
+            if capabilities is not None and capabilities.settings is not None
+            else None
+        )
+        for _name, path, attribute, _unit, _decimals in OPERATING_SETTINGS:
+            self._set(
+                path,
+                getattr(settings, attribute) if settings is not None else None,
+            )
+        flags = capabilities.flags if capabilities is not None else None
+        self._set("/Protocol/FlagSettingsAvailable", int(flags is not None))
+        for _name, path, attribute in FLAG_SETTINGS:
+            self._set(
+                path,
+                getattr(flags, attribute) if flags is not None else None,
+            )
+        for path, attribute, _unit, _decimals in RATING_PATHS:
+            self._set(
+                path,
+                getattr(settings, attribute) if settings is not None else None,
+            )
         self.set_charger_source_priority(priority)
         if self._last_status is not None:
             self._publish_ac_input_current_limit(self._last_status)
@@ -316,6 +448,18 @@ class ChargerDbusService:
         self._last_status = status
         self._set("/Connected", 1)
         self._set("/Dc/0/Voltage", status.battery_voltage)
+        self._set("/Soc", status.battery_capacity_percent)
+        self._set("/Temperature", status.heatsink_temperature)
+        self._set("/Pv/0/V", status.pv_input_voltage)
+        self._set("/Pv/0/I", status.pv_input_current_for_battery)
+        self._set("/Pv/0/P", status.pv_charging_power)
+        self._set("/Protocol/BusVoltage", status.bus_voltage)
+        self._set("/Protocol/BatteryDischargeCurrent", status.battery_discharge_current)
+        self._set("/Protocol/SccBatteryVoltage", status.scc_battery_voltage)
+        self._set("/Protocol/StatusBits", status.status_bits)
+        self._set("/Protocol/ExtendedStatusBits", status.extended_status_bits)
+        self._set("/Protocol/BatteryVoltageOffset10mV", status.battery_voltage_offset_10mv)
+        self._set("/Protocol/EepromVersion", status.eeprom_version)
         self._set("/Ac/In/L1/V", status.grid_voltage)
         self._set("/Ac/In/L1/F", status.grid_frequency)
         ac_input_power, ac_input_current = self._estimate_ac_input(status)
@@ -368,6 +512,18 @@ class ChargerDbusService:
             "/Dc/0/Voltage",
             "/Dc/0/Current",
             "/Dc/0/Power",
+            "/Soc",
+            "/Temperature",
+            "/Pv/0/V",
+            "/Pv/0/I",
+            "/Pv/0/P",
+            "/Protocol/BusVoltage",
+            "/Protocol/BatteryDischargeCurrent",
+            "/Protocol/SccBatteryVoltage",
+            "/Protocol/StatusBits",
+            "/Protocol/ExtendedStatusBits",
+            "/Protocol/BatteryVoltageOffset10mV",
+            "/Protocol/EepromVersion",
             "/Ac/In/L1/V",
             "/Ac/In/L1/F",
             "/Ac/In/L1/I",

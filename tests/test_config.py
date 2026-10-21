@@ -30,6 +30,7 @@ failure_threshold = 3
     utility_current_format = {utility_current_format}
     allow_mode_writes = {allow_mode_writes}
     enabled_charger_source_priority = {enabled_priority}
+    allow_setting_writes = {allow_setting_writes}
 """
 
 
@@ -47,6 +48,9 @@ class ConfigTest(unittest.TestCase):
             utility_current_format=values.get("utility_current_format", "auto"),
             allow_mode_writes=str(values.get("allow_mode_writes", False)).lower(),
             enabled_priority=values.get("enabled_priority", ""),
+            allow_setting_writes=str(
+                values.get("allow_setting_writes", False)
+            ).lower(),
         )
         if values.get("missing_instance"):
             content = content.replace("device_instance = 40", "device_instance =")
@@ -122,6 +126,12 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._load(enabled_priority=3)
 
+    def test_setting_writes_are_explicitly_opt_in(self):
+        self.assertFalse(self._load().control.allow_setting_writes)
+        self.assertTrue(
+            self._load(allow_setting_writes=True).control.allow_setting_writes
+        )
+
     def test_power_estimation_values_are_configurable_and_validated(self):
         config = self._load(self_consumption_watts=85, efficiency_percent=92.5)
         self.assertEqual(85.0, config.power_estimation.self_consumption_watts)
@@ -151,6 +161,7 @@ class ConfigTest(unittest.TestCase):
             utility_current_format="auto",
             allow_mode_writes="false",
             enabled_priority="",
+            allow_setting_writes="false",
         )
         content = content.replace(
             "[power_estimation]\n"
@@ -184,6 +195,7 @@ class ConfigTest(unittest.TestCase):
             utility_current_format="auto",
             allow_mode_writes="false",
             enabled_priority="",
+            allow_setting_writes="false",
         ).split("[control]", 1)[0]
         handle = tempfile.NamedTemporaryFile("w", delete=False)
         try:
@@ -209,6 +221,7 @@ class ConfigTest(unittest.TestCase):
             utility_current_format="auto",
             allow_mode_writes="false",
             enabled_priority="",
+            allow_setting_writes="false",
         )
         content = content.replace("model = Voltronic King II 5000\n", "")
         content = content.replace("custom_name = King II\n", "")

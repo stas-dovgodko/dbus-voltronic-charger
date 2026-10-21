@@ -36,10 +36,35 @@ class PackagingSafetyTest(unittest.TestCase):
         self.assertIn("profile = pi30", content)
         self.assertIn("publish_battery_charging_current = true", content)
         self.assertIn("self_consumption_watts = 70", content)
+        self.assertIn("allow_setting_writes = false", content)
         self.assertIn("ac_to_dc_efficiency_percent = 95", content)
         self.assertIn("allow_current_limit_writes = false", content)
         self.assertIn("allow_mode_writes = false", content)
         self.assertRegex(content, r"(?m)^device_instance =\s*$")
+
+    def test_gui_v2_device_list_plugin_is_packaged_safely(self):
+        panel = ROOT / "panel" / "index.html"
+        self.assertTrue(panel.is_file())
+        panel_content = panel.read_text(encoding="utf-8")
+        self.assertIn("N/+/charger/+/#", panel_content)
+        self.assertIn('mstr("W/"+S.dev.portal+"/charger/"', panel_content)
+        self.assertIn("WideAcInput", panel_content)
+
+        qml = ROOT / "gui-v2-source" / "VoltronicCharger" / "VoltronicCharger.qml"
+        self.assertTrue(qml.is_file())
+        content = qml.read_text(encoding="utf-8")
+        self.assertIn("DeviceListPluginPage", content)
+        self.assertIn("/Settings/BatteryBulkVoltage", content)
+        self.assertIn("/Settings/WideAcInputEnabled", content)
+        self.assertIn("/Protocol/SettingsWritesEnabled", content)
+
+        installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn("/var/www/venus/gui-v2/voltronic-panel", installer)
+        self.assertIn("panel/index.html", installer)
+        self.assertIn("gui-v2-plugin-compiler.py", installer)
+        self.assertIn("--devicelist 0xF0A2", installer)
+        self.assertIn("/data/apps/enabled/$APP_NAME", installer)
+
 
     def test_serial_lifecycle_targets_only_the_configured_port(self):
         helper = (ROOT / "serial-port.sh").read_text(encoding="utf-8")

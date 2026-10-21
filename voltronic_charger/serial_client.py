@@ -9,6 +9,8 @@ from .protocol import (
     decode_response,
     encode_charger_source_priority,
     encode_charge_current_setting,
+    encode_operating_flag,
+    encode_operating_setting,
     encode_query,
 )
 
@@ -140,6 +142,27 @@ class SerialQueryClient:
                 "inverter rejected charger-source priority setting: {}".format(
                     payload
                 )
+            )
+
+
+    def set_operating_setting(self, name: str, value, parallel_unit: int = 0) -> None:
+        frame = encode_operating_setting(name, value, parallel_unit)
+        payload = decode_response(
+            self._exchange(frame, "{} setting".format(name))
+        )
+        if payload != "(ACK":
+            raise ProtocolError(
+                "inverter rejected {} setting: {}".format(name, payload)
+            )
+
+    def set_operating_flag(self, name: str, enabled: bool) -> None:
+        frame = encode_operating_flag(name, enabled)
+        payload = decode_response(
+            self._exchange(frame, "{} flag setting".format(name))
+        )
+        if payload != "(ACK":
+            raise ProtocolError(
+                "inverter rejected {} flag setting: {}".format(name, payload)
             )
 
     def close(self) -> None:

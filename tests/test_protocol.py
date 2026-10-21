@@ -5,6 +5,8 @@ from voltronic_charger.protocol import (
     crc_bytes,
     decode_response,
     encode_charger_source_priority,
+    encode_operating_flag,
+    encode_operating_setting,
     encode_charge_current_setting,
     encode_query,
 )
@@ -85,6 +87,53 @@ class ProtocolTest(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ProtocolError):
                     encode_charger_source_priority(value)
+
+
+    def test_operating_setting_frames_are_narrowly_constructed(self):
+        for name, value, expected in (
+            ("output_frequency", 50, b"F50"),
+            ("battery_bulk_voltage", 56.4, b"PCVV56.4"),
+            ("battery_type", 2, b"PBT02"),
+            ("output_source_priority", 2, b"POP02"),
+            ("charger_source_priority", 3, b"PCP03"),
+            ("pv_power_balance", 1, b"PSPB1"),
+            ("output_mode", 1, b"POPM01"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    expected + crc_bytes(expected) + b"\r",
+                    encode_operating_setting(name, value),
+                )
+
+    def test_operating_flag_frames_are_narrowly_constructed(self):
+        for name, enabled, expected in (
+            ("buzzer_enabled", True, b"PEa"),
+            ("standby_buzzer_enabled", True, b"PEp"),
+            ("wide_ac_input_enabled", False, b"PDc"),
+            ("fault_code_record_enabled", False, b"PDz"),
+        ):
+            with self.subTest(name=name, enabled=enabled):
+                self.assertEqual(
+                    expected + crc_bytes(expected) + b"\r",
+                    encode_operating_flag(name, enabled),
+                )
+        for name, enabled in (("unknown", True), ("buzzer_enabled", 1)):
+            with self.assertRaises(ProtocolError):
+                encode_operating_flag(name, enabled)
+
+    def test_operating_setting_encoder_rejects_unscoped_values(self):
+        for name, value in (
+            ("factory_reset", 1),
+            ("output_frequency", 55),
+            ("battery_bulk_voltage", 56.45),
+            ("output_mode", 5),
+            ("output_voltage", 230),
+            ("maximum_cv_charge_time", 120),
+            ("battery_type", True),
+        ):
+            with self.subTest(name=name, value=value):
+                with self.assertRaises(ProtocolError):
+                    encode_operating_setting(name, value)
 
 
 if __name__ == "__main__":

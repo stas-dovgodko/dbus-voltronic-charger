@@ -10,7 +10,7 @@
 - Serial port: required configuration, currently `/dev/ttyUSB1`.
 - Inverter adapter: CH340/CH341 `1a86:7523`.
 - Pylontech: separate PL2303 adapter on `/dev/ttyUSB0`; never target it.
-- Current package version: `0.7.1`.
+- Current package version: `0.8.2`.
 
 ## Serial conflict resolution
 
@@ -28,6 +28,22 @@ watchdog. It derives the tty from `serial.port`; no Pylontech port is embedded.
 
 After the scoped stop, `fuser /dev/ttyUSB1` reported no owner, the ttyUSB1
 services were down, and clean protocol frames were obtained.
+
+A later inverter/USB recovery reproduced the conflict: `fuser` showed both the
+Voltronic Python process and `vedirect-dbus` reading `/dev/ttyUSB1`. The driver
+remained alive and retried internally, but QPIGS frames were split or timed out
+until the scoped `stop-tty.sh ttyUSB1` call removed the competing reader.
+
+The live CH340 adapter has no unique `ID_SERIAL_SHORT`, so the persistent fix
+uses its live `ID_PATH_TAG` plus `1a86:7523` in a late-sorted udev rule. The
+active rule is `/etc/udev/rules.d/zz-voltronic-charger.rules`; its recoverable
+copy is `/data/apps/dbus-voltronic-charger/udev/zz-voltronic-charger.rules`.
+The `zz-` prefix is required because the stock `serial-starter.rules` maps the
+generic CH340 ID to `cgwacs:default`. After reload and a tty-scoped trigger,
+`udevadm info` reported `VE_SERVICE=ignore`, `fuser` reported only the driver,
+and `/Connected` returned `1`. The adapter must remain in the same physical USB
+port. A Venus firmware update may replace the `/etc` rule; restore it from the
+`/data` copy and reload udev rules.
 
 ## Confirmed protocol evidence
 
@@ -76,7 +92,9 @@ ac_to_dc_efficiency_percent = 95
 
 ## Controls
 
-Both control families are disabled by default.
+All three control families are disabled by default:
+`allow_current_limit_writes`, `allow_mode_writes`, and
+`allow_setting_writes`.
 
 Current limits are discovered from `QPIRI`, `QMCHGCR`, and `QMUCHGCR`. A write
 must match a live choice, receive `(ACK`, and match the next QPIRI read-back.
@@ -104,6 +122,18 @@ only after a restart that begins in solar-only priority 3, when the driver has
 no previously observed enabled value to restore. Values are `0=utility first`,
 `1=solar first`, and `2=solar+utility`; empty means reject the ambiguous On.
 
+Version 0.8.2 installs the standalone nginx-served control panel at
+`/gui-v2/voltronic-panel/` and also includes the optional GUI v2 Device List
+plugin. Both use the complete
+supported QPIRI settings/rating snapshot plus QFLAG behavior and alarm flags.
+Version 0.8.2 adds the documented QFLAG `c` (wide AC input) and `p` (standby
+buzzer) controls. Unknown future flag codes no longer block startup, and a
+malformed optional QFLAG response leaves telemetry and core controls available.
+Every new setter requires ACK and a matching QPIRI or QFLAG read-back.
+Unsupported optional fields remain hidden or read-only. Destructive/service
+commands such as factory reset, calibration, raw battery control, and EEPROM
+save are deliberately not exposed.
+
 ## Installation lifecycle
 
 The runtime registers its D-Bus service before the first successful serial
@@ -120,7 +150,7 @@ required update sequence is therefore:
 
 ```sh
 /data/apps/dbus-voltronic-charger/deactivate.sh
-cd /data/dbus-voltronic-charger-0.7.1
+cd /data/dbus-voltronic-charger-0.8.2
 ./install.sh
 cd /data/apps/dbus-voltronic-charger
 ./activate.sh --confirm-pi30
@@ -132,7 +162,7 @@ QMN/model identity is optional metadata.
 
 ## Verification status
 
-- 68 unit tests pass.
+- 83 unit tests pass.
 - `compileall` passes.
 - POSIX syntax checks pass for installation, activation, serial lifecycle and
   service scripts.

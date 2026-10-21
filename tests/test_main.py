@@ -9,12 +9,18 @@ from voltronic_charger.main import (
     _read_charge_current_capabilities,
     _set_charger_mode,
     _set_charge_current_limit,
+    _set_operating_flag,
+    _set_operating_setting,
     _utility_limit_for_ac_input_limit,
 )
-from voltronic_charger.models import ChargeCurrentCapabilities
-from voltronic_charger.parser import parse_qpigs_pi30
+from voltronic_charger.models import ChargeCurrentCapabilities, Pi30Flags
+from voltronic_charger.parser import parse_qpigs_pi30, parse_qpiri_settings
 from voltronic_charger.protocol import ProtocolError
-from tests.test_parser import DOCUMENTED_SHAPE, KING_II_FIRST_CAPTURE
+from tests.test_parser import (
+    DOCUMENTED_SHAPE,
+    KING_II_FIRST_CAPTURE,
+    QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL,
+)
 
 
 class FakeClient:
@@ -23,6 +29,8 @@ class FakeClient:
         self.commands = []
         self.settings = []
         self.priorities = []
+        self.operating_settings = []
+        self.operating_flags = []
         self.close_count = 0
 
     def query(self, command):
@@ -43,6 +51,12 @@ class FakeClient:
 
     def set_charger_source_priority(self, priority):
         self.priorities.append(priority)
+
+    def set_operating_setting(self, name, value, parallel_unit):
+        self.operating_settings.append((name, value, parallel_unit))
+
+    def set_operating_flag(self, name, enabled):
+        self.operating_flags.append((name, enabled))
 
     def close(self):
         self.close_count += 1
@@ -143,13 +157,14 @@ class MainIdentificationTest(unittest.TestCase):
                 ),
                 "QMCHGCR": "(010 020 060 080 100 120 140",
                 "QMUCHGCR": "(002 010 020 030",
+                "QFLAG": "(EakxyDbjuvz",
             }
         )
         capabilities = _read_charge_current_capabilities(client)
         self.assertEqual(30, capabilities.utility_limit)
         self.assertEqual(140, capabilities.total_limit)
         self.assertEqual(
-            ["QPIRI", "QMCHGCR", "QMUCHGCR"],
+            ["QPIRI", "QMCHGCR", "QMUCHGCR", "QFLAG"],
             client.commands,
         )
 
@@ -160,6 +175,21 @@ class MainIdentificationTest(unittest.TestCase):
         )
         with self.assertRaises(ProtocolError):
             _read_available_charge_current_capabilities(client, required=True)
+
+    def test_malformed_qflag_does_not_block_required_capabilities(self):
+        client = FakeClient(
+            {
+                "QPIRI": QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL,
+                "QMCHGCR": "(010 020 060 080 100 120 140",
+                "QMUCHGCR": "(002 010 020 030",
+                "QFLAG": "(invalid",
+            }
+        )
+        capabilities = _read_available_charge_current_capabilities(
+            client, required=True
+        )
+        self.assertIsNone(capabilities.flags)
+        self.assertEqual(140, capabilities.total_limit)
 
     def test_runtime_stays_alive_when_inverter_is_off_then_recovers(self):
         client = FakeClient(
@@ -342,6 +372,55 @@ class MainIdentificationTest(unittest.TestCase):
         self.assertEqual(3, _set_charger_mode(client, 2, 2, 4))
         self.assertEqual([3], client.priorities)
         self.assertEqual(["QPIRI"], client.commands)
+
+    def test_operating_flag_requires_matching_qflag_readback(self):
+        flags = Pi30Flags(True, False, False, True, False, False, True, True, False)
+        client = FakeClient({"QFLAG": "(EkxyDabjuvz"})
+        verified = _set_operating_flag(
+            client,
+            flags,
+            "buzzer_enabled",
+            0,
+        )
+        self.assertFalse(verified.buzzer_enabled)
+        self.assertEqual([("buzzer_enabled", False)], client.operating_flags)
+        self.assertEqual(["QFLAG"], client.commands)
+
+    def test_operating_setting_requires_ack_path_and_matching_qpiri_readback(self):
+        response = QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL.replace(
+            "56.4 54.0", "55.2 54.0"
+        )
+        client = FakeClient({"QPIRI": response})
+        settings = parse_qpiri_settings(
+            QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL
+        )
+        verified = _set_operating_setting(
+            client,
+            settings,
+            ControlConfig(False, 0),
+            "battery_bulk_voltage",
+            "55.2",
+        )
+        self.assertEqual(55.2, verified.battery_bulk_voltage)
+        self.assertEqual(
+            [("battery_bulk_voltage", 55.2, 0)],
+            client.operating_settings,
+        )
+        self.assertEqual(["QPIRI"], client.commands)
+
+    def test_operating_setting_fails_on_qpiri_mismatch(self):
+        client = FakeClient({"QPIRI": QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL})
+        settings = parse_qpiri_settings(
+            QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL
+        )
+        with self.assertRaises(ProtocolError):
+            _set_operating_setting(
+                client,
+                settings,
+                ControlConfig(False, 0),
+                "battery_bulk_voltage",
+                55.2,
+            )
 
     def test_mode_on_requires_known_enabled_priority(self):
         client = FakeClient({})

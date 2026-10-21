@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Tuple
 
-from .models import ChargeCurrentCapabilities, Pi30Status
+from .models import ChargeCurrentCapabilities, Pi30Flags, Pi30Settings, Pi30Status
 from .protocol import ProtocolError
 
 
@@ -49,63 +49,152 @@ def parse_charge_current_options(payload: str) -> Tuple[int, ...]:
     return tuple(options)
 
 
-def parse_qpiri_charge_limits(payload: str) -> Tuple[int, int]:
-    """Return current utility and total charge limits from PI30 QPIRI."""
+_FLAG_FIELDS = (
+    ("a", "buzzer_enabled"),
+    ("b", "overload_bypass_enabled"),
+    ("c", "wide_ac_input_enabled"),
+    ("j", "power_saving_enabled"),
+    ("k", "lcd_reset_enabled"),
+    ("p", "standby_buzzer_enabled"),
+    ("u", "overload_restart_enabled"),
+    ("v", "over_temperature_restart_enabled"),
+    ("x", "backlight_enabled"),
+    ("y", "primary_source_interrupt_alarm_enabled"),
+    ("z", "fault_code_record_enabled"),
+)
 
+
+def parse_qflag(payload: str) -> Pi30Flags:
+    """Parse enabled and disabled PI30 user flags."""
+
+    value = parse_text_response(payload)
+    if not value.startswith("E") or value.count("D") != 1:
+        raise ProtocolError("QFLAG must contain one enabled and one disabled section")
+    enabled_text, disabled_text = value[1:].split("D", 1)
+    combined = enabled_text + disabled_text
+    if len(combined) != len(set(combined)):
+        raise ProtocolError("QFLAG contains duplicate flag codes")
+    enabled = set(enabled_text)
+    disabled = set(disabled_text)
+    return Pi30Flags(
+        **{
+            attribute: (
+                True if code in enabled else False if code in disabled else None
+            )
+            for code, attribute in _FLAG_FIELDS
+        }
+    )
+
+
+def _qpiri_fields(payload: str):
     if not payload.startswith("("):
         raise ProtocolError("QPIRI response does not start with '('")
     fields = payload[1:].split()
-    if len(fields) < 15:
+    if len(fields) < 25:
         raise ProtocolError(
-            "PI30 QPIRI requires at least 15 fields; received {}".format(len(fields))
+            "PI30 QPIRI requires at least 25 fields; received {}".format(len(fields))
         )
-    for index, name in (
-        (13, "utility charge-current limit"),
-        (14, "total charge-current limit"),
-    ):
-        if not fields[index].isdigit():
-            raise ProtocolError("invalid {}: {!r}".format(name, fields[index]))
-    return int(fields[13]), int(fields[14])
+    return fields
+
+
+def parse_qpiri_settings(payload: str) -> Pi30Settings:
+    """Parse all normal operating settings from a classic PI30 QPIRI reply."""
+
+    fields = _qpiri_fields(payload)
+
+    def number(index, conversion, name):
+        try:
+            return conversion(fields[index])
+        except (ValueError, IndexError) as exc:
+            raise ProtocolError(
+                "invalid QPIRI {}: {!r}".format(
+                    name, fields[index] if index < len(fields) else None
+                )
+            ) from exc
+
+    def option(index, allowed, name):
+        value = number(index, int, name)
+        if value not in allowed:
+            raise ProtocolError("unsupported QPIRI {}: {}".format(name, value))
+        return value
+
+    return Pi30Settings(
+        grid_rating_voltage=number(0, float, "grid rating voltage"),
+        grid_rating_current=number(1, float, "grid rating current"),
+        output_rating_voltage=number(2, float, "output rating voltage"),
+        output_rating_frequency=number(3, float, "output rating frequency"),
+        output_rating_current=number(4, float, "output rating current"),
+        output_apparent_power_rating=number(5, int, "apparent power rating"),
+        output_active_power_rating=number(6, int, "active power rating"),
+        battery_rating_voltage=number(7, float, "battery rating voltage"),
+        battery_recharge_voltage=number(8, float, "battery recharge voltage"),
+        battery_cutoff_voltage=number(9, float, "battery cutoff voltage"),
+        battery_bulk_voltage=number(10, float, "battery bulk voltage"),
+        battery_float_voltage=number(11, float, "battery float voltage"),
+        battery_type=option(12, tuple(range(10)), "battery type"),
+        utility_charge_current_limit=number(
+            13, int, "utility charge-current limit"
+        ),
+        total_charge_current_limit=number(14, int, "total charge-current limit"),
+        input_voltage_range=option(15, (0, 1), "input voltage range"),
+        output_source_priority=option(16, (0, 1, 2), "output source priority"),
+        charger_source_priority=option(
+            17, (0, 1, 2, 3), "charger source priority"
+        ),
+        maximum_parallel_units=number(18, int, "maximum parallel units"),
+        machine_type=fields[19],
+        topology=option(20, (0, 1), "topology"),
+        output_mode=option(21, tuple(range(8)), "output mode"),
+        battery_redischarge_voltage=number(
+            22, float, "battery redischarge voltage"
+        ),
+        pv_ok_condition=option(23, (0, 1), "PV OK condition"),
+        pv_power_balance=option(24, (0, 1), "PV power balance"),
+        maximum_cv_charge_time=(
+            number(25, int, "maximum CV charge time") if len(fields) > 25 else None
+        ),
+        operation_logic=(
+            option(26, (0, 1, 2), "operation logic") if len(fields) > 26 else None
+        ),
+    )
+
+
+
+def parse_qpiri_charge_limits(payload: str) -> Tuple[int, int]:
+    """Return current utility and total charge limits from PI30 QPIRI."""
+
+    settings = parse_qpiri_settings(payload)
+    return (
+        settings.utility_charge_current_limit,
+        settings.total_charge_current_limit,
+    )
 
 
 def parse_qpiri_charger_source_priority(payload: str) -> int:
     """Return the configured PI30 charger-source priority."""
 
-    if not payload.startswith("("):
-        raise ProtocolError("QPIRI response does not start with '('")
-    fields = payload[1:].split()
-    if len(fields) < 18:
-        raise ProtocolError(
-            "PI30 QPIRI requires at least 18 fields; received {}".format(len(fields))
-        )
-    if not fields[17].isdigit():
-        raise ProtocolError(
-            "invalid charger-source priority: {!r}".format(fields[17])
-        )
-    priority = int(fields[17])
-    if priority not in (0, 1, 2, 3):
-        raise ProtocolError(
-            "unsupported charger-source priority: {}".format(priority)
-        )
-    return priority
+    return parse_qpiri_settings(payload).charger_source_priority
 
 
 def build_charge_current_capabilities(
     qpiri_payload: str,
     total_options_payload: str,
     utility_options_payload: str,
+    qflag_payload: str = None,
 ) -> ChargeCurrentCapabilities:
     """Build capabilities exclusively from values returned by the inverter."""
 
-    utility_limit, total_limit = parse_qpiri_charge_limits(qpiri_payload)
+    settings = parse_qpiri_settings(qpiri_payload)
     return ChargeCurrentCapabilities(
-        utility_limit=utility_limit,
-        total_limit=total_limit,
+        utility_limit=settings.utility_charge_current_limit,
+        total_limit=settings.total_charge_current_limit,
         selectable_utility_limits=parse_charge_current_options(
             utility_options_payload
         ),
         selectable_total_limits=parse_charge_current_options(total_options_payload),
-        charger_source_priority=parse_qpiri_charger_source_priority(qpiri_payload),
+        charger_source_priority=settings.charger_source_priority,
+        settings=settings,
+        flags=parse_qflag(qflag_payload) if qflag_payload is not None else None,
     )
 
 

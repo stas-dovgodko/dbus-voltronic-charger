@@ -4,8 +4,10 @@ from voltronic_charger.parser import (
     build_charge_current_capabilities,
     parse_charge_current_options,
     parse_protocol_id,
+    parse_qflag,
     parse_qpiri_charger_source_priority,
     parse_qpigs_pi30,
+    parse_qpiri_settings,
     parse_qpiri_charge_limits,
 )
 from voltronic_charger.protocol import ProtocolError
@@ -70,6 +72,24 @@ class ParserTest(unittest.TestCase):
             ),
         )
 
+    def test_qflag_parses_supported_and_absent_flags(self):
+        flags = parse_qflag("(EackxyDbjpuvz")
+        self.assertTrue(flags.buzzer_enabled)
+        self.assertTrue(flags.wide_ac_input_enabled)
+        self.assertTrue(flags.lcd_reset_enabled)
+        self.assertFalse(flags.overload_bypass_enabled)
+        self.assertFalse(flags.standby_buzzer_enabled)
+        self.assertFalse(flags.over_temperature_restart_enabled)
+        self.assertFalse(flags.power_saving_enabled)
+        partial = parse_qflag("(EaD")
+        self.assertIsNone(partial.power_saving_enabled)
+
+        with self.assertRaises(ProtocolError):
+            parse_qflag("(EaaD")
+        future = parse_qflag("(EaqD")
+        self.assertTrue(future.buzzer_enabled)
+        self.assertIsNone(future.wide_ac_input_enabled)
+
     def test_current_options_are_read_from_inverter_without_hard_coding(self):
         self.assertEqual((7, 13, 29), parse_charge_current_options("(007 013 029"))
         capabilities = build_charge_current_capabilities(
@@ -84,6 +104,24 @@ class ParserTest(unittest.TestCase):
             capabilities.selectable_total_limits,
         )
         self.assertEqual((2, 10, 20, 30), capabilities.selectable_utility_limits)
+    def test_qpiri_parses_all_normal_operating_settings(self):
+        settings = parse_qpiri_settings(QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL)
+        self.assertEqual(230.0, settings.output_rating_voltage)
+        self.assertEqual(48.0, settings.battery_rating_voltage)
+        self.assertEqual(46.0, settings.battery_recharge_voltage)
+        self.assertEqual(42.0, settings.battery_cutoff_voltage)
+        self.assertEqual(56.4, settings.battery_bulk_voltage)
+        self.assertEqual(54.0, settings.battery_float_voltage)
+        self.assertEqual(2, settings.battery_type)
+        self.assertEqual(0, settings.input_voltage_range)
+        self.assertEqual(2, settings.output_source_priority)
+        self.assertEqual(2, settings.charger_source_priority)
+        self.assertEqual(48.0, settings.battery_redischarge_voltage)
+        self.assertEqual(1, settings.pv_power_balance)
+        self.assertEqual(120, settings.maximum_cv_charge_time)
+        self.assertIsNone(settings.operation_logic)
+
+
 
     def test_invalid_current_capability_frames_fail_closed(self):
         with self.assertRaises(ProtocolError):

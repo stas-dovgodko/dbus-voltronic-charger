@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict, replace
 import json
 import logging
 import math
@@ -13,6 +14,8 @@ import sys
 from .config import load_config
 from .parser import (
     build_charge_current_capabilities,
+    parse_qflag,
+    parse_qpiri_settings,
     parse_qpiri_charger_source_priority,
     parse_qpiri_charge_limits,
     parse_protocol_id,
@@ -71,10 +74,20 @@ def _identify(client):
 
 
 def _read_charge_current_capabilities(client):
+    qpiri = client.query("QPIRI")
+    total_options = client.query("QMCHGCR")
+    utility_options = client.query("QMUCHGCR")
+    try:
+        qflag = client.query("QFLAG")
+        parse_qflag(qflag)
+    except Exception as exc:
+        LOGGER.warning("QFLAG inquiry unavailable: %s", exc)
+        qflag = None
     return build_charge_current_capabilities(
-        client.query("QPIRI"),
-        client.query("QMCHGCR"),
-        client.query("QMUCHGCR"),
+        qpiri,
+        total_options,
+        utility_options,
+        qflag,
     )
 
 
@@ -84,7 +97,7 @@ def _read_available_charge_current_capabilities(client, required=False):
     except Exception as exc:
         if required:
             raise ProtocolError(
-                "charge-current capabilities are required when controls are enabled"
+                "control capabilities are required when controls are enabled"
             ) from exc
         LOGGER.warning("charge-current capabilities unavailable: %s", exc)
         return None
@@ -134,6 +147,135 @@ def _set_charge_current_limit(client, capabilities, control, scope, value):
             )
         )
     return verified
+
+_SETTING_ATTRIBUTES = {
+    "output_frequency": "output_rating_frequency",
+    "battery_recharge_voltage": "battery_recharge_voltage",
+    "battery_cutoff_voltage": "battery_cutoff_voltage",
+    "battery_bulk_voltage": "battery_bulk_voltage",
+    "battery_float_voltage": "battery_float_voltage",
+    "battery_type": "battery_type",
+    "input_voltage_range": "input_voltage_range",
+    "output_source_priority": "output_source_priority",
+    "charger_source_priority": "charger_source_priority",
+    "output_mode": "output_mode",
+    "battery_redischarge_voltage": "battery_redischarge_voltage",
+    "pv_ok_condition": "pv_ok_condition",
+    "pv_power_balance": "pv_power_balance",
+    "operation_logic": "operation_logic",
+}
+
+_FLAG_ATTRIBUTES = {
+    "buzzer_enabled": "buzzer_enabled",
+    "standby_buzzer_enabled": "standby_buzzer_enabled",
+    "overload_bypass_enabled": "overload_bypass_enabled",
+    "wide_ac_input_enabled": "wide_ac_input_enabled",
+    "power_saving_enabled": "power_saving_enabled",
+    "lcd_reset_enabled": "lcd_reset_enabled",
+    "overload_restart_enabled": "overload_restart_enabled",
+    "over_temperature_restart_enabled": "over_temperature_restart_enabled",
+    "backlight_enabled": "backlight_enabled",
+    "primary_source_interrupt_alarm_enabled": "primary_source_interrupt_alarm_enabled",
+    "fault_code_record_enabled": "fault_code_record_enabled",
+}
+
+_INTEGER_SETTING_VALUES = {
+    "output_frequency": (50, 60),
+    "battery_type": tuple(range(10)),
+    "input_voltage_range": (0, 1),
+    "output_source_priority": (0, 1, 2),
+    "charger_source_priority": (0, 1, 2, 3),
+    "output_mode": tuple(range(5)),
+    "pv_ok_condition": (0, 1),
+    "pv_power_balance": (0, 1),
+    "operation_logic": (0, 1, 2),
+}
+
+
+def _normalize_operating_setting(settings, name, value):
+    if name not in _SETTING_ATTRIBUTES:
+        raise ProtocolError("unknown operating setting: {!r}".format(name))
+    if getattr(settings, _SETTING_ATTRIBUTES[name]) is None:
+        raise ProtocolError("{} is not reported by this inverter".format(name))
+    if name in _INTEGER_SETTING_VALUES:
+        if isinstance(value, bool):
+            raise ProtocolError("{} must be an integer".format(name))
+        try:
+            requested = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ProtocolError("{} must be an integer".format(name)) from exc
+        if requested != value and str(requested) != str(value).strip():
+            raise ProtocolError("{} must be an exact integer".format(name))
+        if requested not in _INTEGER_SETTING_VALUES[name]:
+            raise ProtocolError("{} is not supported for {}".format(requested, name))
+        return requested
+
+    try:
+        requested = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ProtocolError("{} must be numeric".format(name)) from exc
+    if not math.isfinite(requested):
+        raise ProtocolError("{} must be finite".format(name))
+    if abs(requested * 10 - round(requested * 10)) > 1e-9:
+        raise ProtocolError("{} must use 0.1 V increments".format(name))
+
+    nominal = settings.battery_rating_voltage
+    ranges = {
+        "battery_recharge_voltage": (nominal * 0.90, nominal * 1.10),
+        "battery_cutoff_voltage": (nominal * 0.80, nominal),
+        "battery_bulk_voltage": (nominal, nominal * 1.25),
+        "battery_float_voltage": (nominal, nominal * 1.25),
+        "battery_redischarge_voltage": (nominal, nominal * 1.25),
+    }
+    lower, upper = ranges[name]
+    if name == "battery_redischarge_voltage" and requested == 0:
+        return requested
+    if requested < lower or requested > upper:
+        raise ProtocolError(
+            "{} must be between {:.1f} and {:.1f} V for a {:.1f} V battery".format(
+                name, lower, upper, nominal
+            )
+        )
+    return requested
+
+
+def _set_operating_setting(client, settings, control, name, value):
+    requested = _normalize_operating_setting(settings, name, value)
+    client.set_operating_setting(name, requested, control.parallel_unit)
+    verified_settings = parse_qpiri_settings(client.query("QPIRI"))
+    verified = getattr(verified_settings, _SETTING_ATTRIBUTES[name])
+    if float(verified) != float(requested):
+        raise ProtocolError(
+            "{} verification failed: requested {}, read back {}".format(
+                name, requested, verified
+            )
+        )
+    return verified_settings
+
+
+
+def _set_operating_flag(client, flags, name, value):
+    if name not in _FLAG_ATTRIBUTES:
+        raise ProtocolError("unknown operating flag: {!r}".format(name))
+    current = getattr(flags, _FLAG_ATTRIBUTES[name])
+    if current is None:
+        raise ProtocolError("{} is not reported by this inverter".format(name))
+    if isinstance(value, bool):
+        requested = value
+    elif value in (0, 1, "0", "1"):
+        requested = bool(int(value))
+    else:
+        raise ProtocolError("{} must be 0 or 1".format(name))
+    client.set_operating_flag(name, requested)
+    verified_flags = parse_qflag(client.query("QFLAG"))
+    verified = getattr(verified_flags, _FLAG_ATTRIBUTES[name])
+    if verified is not requested:
+        raise ProtocolError(
+            "{} verification failed: requested {}, read back {}".format(
+                name, int(requested), verified
+            )
+        )
+    return verified_flags
 
 
 def _utility_limit_for_ac_input_limit(
@@ -230,6 +372,7 @@ class _RuntimeController:
         return (
             self.config.control.allow_current_limit_writes
             or self.config.control.allow_mode_writes
+            or getattr(self.config.control, "allow_setting_writes", False)
         )
 
     def _read_reconnect_snapshot(self):
@@ -376,6 +519,72 @@ class _RuntimeController:
         )
         return True
 
+    def setting_writer(self, name, value):
+        if (
+            not self.connected
+            or self.capabilities is None
+            or self.capabilities.settings is None
+        ):
+            LOGGER.warning(
+                "refused %s update while inverter is disconnected", name
+            )
+            return False
+        if name in _FLAG_ATTRIBUTES:
+            if self.capabilities.flags is None:
+                LOGGER.warning("refused %s update because QFLAG is unavailable", name)
+                return False
+            try:
+                flags = _set_operating_flag(
+                    self.client,
+                    self.capabilities.flags,
+                    name,
+                    value,
+                )
+            except Exception:
+                LOGGER.exception("refused or failed %s update to %r", name, value)
+                return False
+            self.capabilities = replace(self.capabilities, flags=flags)
+            if self.service is not None:
+                self.service.set_capabilities(self.capabilities)
+            LOGGER.info(
+                "verified %s at %s",
+                name,
+                getattr(flags, _FLAG_ATTRIBUTES[name]),
+            )
+            return True
+        if name == "charger_source_priority" and self.current_priority != 3:
+            self.enabled_priority = self.current_priority
+        try:
+            settings = _set_operating_setting(
+                self.client,
+                self.capabilities.settings,
+                self.config.control,
+                name,
+                value,
+            )
+        except Exception:
+            LOGGER.exception("refused or failed %s update to %r", name, value)
+            return False
+        self.capabilities = replace(
+            self.capabilities,
+            utility_limit=settings.utility_charge_current_limit,
+            total_limit=settings.total_charge_current_limit,
+            charger_source_priority=settings.charger_source_priority,
+            settings=settings,
+        )
+        self.current_priority = settings.charger_source_priority
+        if self.current_priority != 3:
+            self.enabled_priority = self.current_priority
+        if self.service is not None:
+            self.service.set_capabilities(self.capabilities)
+        LOGGER.info(
+            "verified %s at %s",
+            name,
+            getattr(settings, _SETTING_ATTRIBUTES[name]),
+        )
+        return True
+
+
 
 def _run(config) -> int:
     from dbus.mainloop.glib import DBusGMainLoop
@@ -402,12 +611,16 @@ def _run(config) -> int:
         else None
     )
     mode_writer = controller.mode_writer if config.control.allow_mode_writes else None
+    setting_writer = (
+        controller.setting_writer if config.control.allow_setting_writes else None
+    )
     service = ChargerDbusService(
         config,
         capabilities=None,
         current_limit_writer=current_limit_writer,
         ac_input_current_limit_writer=ac_input_current_limit_writer,
         mode_writer=mode_writer,
+        setting_writer=setting_writer,
     )
     controller.attach_service(service)
     mainloop = GLib.MainLoop()
@@ -458,6 +671,7 @@ def main(argv=None) -> int:
                 required=(
                     config.control.allow_current_limit_writes
                     or config.control.allow_mode_writes
+                    or config.control.allow_setting_writes
                 ),
             )
             output = {
@@ -477,6 +691,16 @@ def main(argv=None) -> int:
                         ),
                     }
                     if capabilities is not None
+                    else None
+                ),
+                "settings": (
+                    asdict(capabilities.settings)
+                    if capabilities is not None and capabilities.settings is not None
+                    else None
+                ),
+                "flags": (
+                    asdict(capabilities.flags)
+                    if capabilities is not None and capabilities.flags is not None
                     else None
                 ),
                 "status": status.as_dict(),

@@ -130,6 +130,30 @@ class SerialClientTest(unittest.TestCase):
         command = b"PCP03"
         self.assertEqual([command + crc_bytes(command) + b"\r"], fake.writes)
 
+    def test_operating_setting_requires_ack(self):
+        ack = b"(ACK"
+        fake = FakeSerial(ack + crc_bytes(ack) + b"\r")
+        client = SerialQueryClient("fake", serial_instance=fake)
+        client.set_operating_setting("battery_float_voltage", 54.0)
+        command = b"PBFT54.0"
+        self.assertEqual([command + crc_bytes(command) + b"\r"], fake.writes)
+
+    def test_operating_flag_requires_ack(self):
+        ack = b"(ACK"
+        fake = FakeSerial(ack + crc_bytes(ack) + b"\r")
+        client = SerialQueryClient("fake", serial_instance=fake)
+        client.set_operating_flag("buzzer_enabled", False)
+        command = b"PDa"
+        self.assertEqual([command + crc_bytes(command) + b"\r"], fake.writes)
+
+    def test_operating_setting_rejects_nak(self):
+        nak = b"(NAK"
+        fake = FakeSerial(nak + crc_bytes(nak) + b"\r")
+        client = SerialQueryClient("fake", serial_instance=fake)
+        with self.assertRaises(ProtocolError):
+            client.set_operating_setting("input_voltage_range", 1)
+
+
 
 if __name__ == "__main__":
     unittest.main()

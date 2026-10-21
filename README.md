@@ -4,8 +4,10 @@ Venus OS driver for exposing a compatible Voltronic PI30 inverter/charger as
 an additional `com.victronenergy.charger` service on a Cerbo GX.
 
 The driver publishes battery-side charger telemetry, AC input/output data,
-charger state, errors and guarded current/mode controls. Setting commands are
-disabled by default and must be explicitly enabled in `config.ini`.
+charger state, errors and guarded controls. It also installs a GUI v2 Device
+List plugin for viewing the complete PI30 status, ratings, reported settings
+and supported user-facing controls. Setting commands are disabled by default
+and must be explicitly enabled in `config.ini`.
 
 ## Venus OS integration
 
@@ -14,9 +16,13 @@ These screenshots show the tested King II 5000 installation:
 
 ![Voltronic King II in the Venus OS device list](docs/images/venus-device-list.png)
 
-The device page exposes the standard charger switch and AC input-current limit.
-This live capture shows `49.60 V`, `20.0 A` DC charging, an estimated `4.9 A`
-AC input current and no active error:
+The standard device page exposes the charger switch and AC input-current
+limit. Version 0.8.2 additionally installs a dedicated `Voltronic inverter`
+Device List page with Live data, Charging settings, Inverter settings,
+Behavior and alarms, and Ratings and diagnostics sections.
+
+This live capture of the earlier standard page shows `49.60 V`, `20.0 A` DC
+charging, an estimated `4.9 A` AC input current and no active error:
 
 ![Voltronic King II charger details in Venus OS](docs/images/venus-voltronic-charger.png)
 
@@ -130,6 +136,8 @@ Driver-specific paths include:
 
 - `/Settings/ChargeCurrentLimit`: total DC charging-current limit;
 - `/Settings/UtilityChargeCurrentLimit`: utility charger DC-current limit;
+- `/Settings/*`: QPIRI operating settings and QFLAG behavior/alarm flags;
+- `/Ratings/*`: read-only nominal values and optional reported fields;
 - `/Capabilities/ChargeCurrentLimits`: live `QMCHGCR` choices;
 - `/Capabilities/UtilityChargeCurrentLimits`: live `QMUCHGCR` choices;
 - `/Protocol/*`: identity, source flags, raw charging values and diagnostics.
@@ -168,6 +176,36 @@ AC input current = AC input power / AC input voltage
 The defaults are 70 W self-consumption and 95% efficiency. Both are
 configurable. `/Protocol/AcInputPowerEstimated=1` marks these values as
 estimated. AC output load is deliberately not added to the charger estimate.
+
+### Full settings page
+
+Version 0.8.2 installs a standalone panel into the existing Venus nginx web
+root. Open:
+
+```text
+https://<cerbo-address>/gui-v2/voltronic-panel/
+```
+
+The panel uses the standard Venus `/websocket-mqtt` endpoint, starts no
+additional HTTP service, and exposes live data, all published values, and the
+guarded settings below. It confirms a change only after the driver publishes
+the inverter read-back.
+
+The optional GUI v2 Device List plugin reads the inverter's own `QPIRI`, `QFLAG`, `QMCHGCR`, and
+`QMUCHGCR` responses. Unsupported optional fields remain hidden or read-only.
+Writable regular settings include charge limits, charging and output
+priorities, output frequency, input range, battery type and voltages, output
+mode, PV conditions, operation logic when reported, plus all supported QFLAG
+behavior/alarm switches, including standby buzzer and wide AC input range.
+Unknown future QFLAG codes are ignored so they cannot prevent telemetry or
+connection publication; a malformed optional QFLAG response only hides the
+behavior/alarm controls.
+
+Every write is narrowly allowlisted, must receive `(ACK`, and must match a
+fresh `QPIRI` or `QFLAG` read-back. The page is read-only unless its
+corresponding opt-in is enabled. Factory reset, raw battery charge/discharge
+control, battery-voltage calibration, date/time, and explicit EEPROM service
+commands are intentionally not exposed as normal settings.
 
 ### Current control
 
@@ -236,6 +274,7 @@ parallel_unit = 0
 utility_current_format = auto
 allow_mode_writes = false
 enabled_charger_source_priority =
+allow_setting_writes = false
 
 [device]
 model = Voltronic PI30 Charger
@@ -251,9 +290,10 @@ dbus -y | grep 'com.victronenergy.charger' || true
 dbus -y SERVICE_NAME /DeviceInstance GetValue
 ```
 
-Set `allow_current_limit_writes=true` and `allow_mode_writes=true` only when
-remote control is intentional. Existing installations retain their configured
-product/custom/service names because `install.sh` preserves `config.ini`.
+Set `allow_current_limit_writes=true`, `allow_mode_writes=true`, and
+`allow_setting_writes=true` only when remote control is intentional. Existing
+installations retain their configured product/custom/service names because
+`install.sh` preserves `config.ini`.
 
 ## Fresh installation on Cerbo
 
@@ -261,16 +301,19 @@ Download and extract the packaged release:
 
 ```sh
 cd /data
-wget -O dbus-voltronic-charger-0.7.1.tar.gz \
-  https://raw.githubusercontent.com/stas-dovgodko/dbus-voltronic-charger/main/dist/dbus-voltronic-charger-0.7.1.tar.gz
-tar -xzf dbus-voltronic-charger-0.7.1.tar.gz
-cd dbus-voltronic-charger-0.7.1
+wget -O dbus-voltronic-charger-0.8.2.tar.gz \
+  https://raw.githubusercontent.com/stas-dovgodko/dbus-voltronic-charger/main/dist/dbus-voltronic-charger-0.8.2.tar.gz
+tar -xzf dbus-voltronic-charger-0.8.2.tar.gz
+cd dbus-voltronic-charger-0.8.2
 chmod +x install.sh activate.sh deactivate.sh uninstall.sh serial-port.sh
 ./install.sh
 ```
 
 The installer copies the application to `/data/apps/dbus-voltronic-charger`,
-preserves an existing `config.ini`, and leaves the service inactive.
+preserves an existing `config.ini`, compiles and enables the GUI v2 plugin when
+the Venus plugin compiler is present, and leaves the service inactive. If that
+compiler is unavailable, the standard charger page remains usable and the
+installer reports that the custom page was skipped.
 
 Edit the installed configuration and run the inquiry/read-back check:
 
@@ -300,7 +343,7 @@ the installed version first, then run the new installer:
 cd /data/apps/dbus-voltronic-charger
 ./deactivate.sh
 
-cd /data/dbus-voltronic-charger-0.7.1
+cd /data/dbus-voltronic-charger-0.8.2
 ./install.sh
 
 cd /data/apps/dbus-voltronic-charger
@@ -317,6 +360,62 @@ Before each start, `serial-port.sh acquire` resolves the configured path to its
 tty basename and calls Venus `stop-tty.sh` for that tty only. Venus OS v3.80
 does not provide `timeout`, so the project uses a bounded POSIX-shell watchdog.
 It does not stop global `serial-starter` or target another USB adapter.
+
+### Persistent serial-starter exclusion
+
+Venus can claim an adapter again after a USB hotplug even when the driver
+released it from `serial-starter` during service startup. Multiple readers on
+the same tty cause timeouts, truncated replies, and responses without the final
+carriage return. Confirm contention before changing any rules:
+
+```sh
+fuser /dev/ttyUSB1
+ps | grep -E '[t]tyUSB1|[v]edirect-dbus|[v]oltronic_charger'
+```
+
+The confirmed CH340/CH341 adapter reports `1a86:7523` but no unique
+`ID_SERIAL_SHORT`. Do not ignore every adapter with the generic model name or
+USB ID. Instead, derive `ID_PATH_TAG` from the live Voltronic tty and keep the
+adapter in that physical Cerbo USB port:
+
+```sh
+VOLTRONIC_TTY=ttyUSB1
+VOLTRONIC_PATH_TAG=$(
+    udevadm info --query=property --name="/dev/$VOLTRONIC_TTY" |
+        sed -n 's/^ID_PATH_TAG=//p'
+)
+test -n "$VOLTRONIC_PATH_TAG" || exit 1
+
+mkdir -p /data/apps/dbus-voltronic-charger/udev
+printf '%s\n' \
+  "ACTION==\"add\", SUBSYSTEM==\"tty\", ENV{ID_BUS}==\"usb\", ENV{ID_VENDOR_ID}==\"1a86\", ENV{ID_MODEL_ID}==\"7523\", ENV{ID_PATH_TAG}==\"$VOLTRONIC_PATH_TAG\", ENV{VE_SERVICE}=\"ignore\"" \
+  > /data/apps/dbus-voltronic-charger/udev/zz-voltronic-charger.rules
+
+cp /data/apps/dbus-voltronic-charger/udev/zz-voltronic-charger.rules \
+  /etc/udev/rules.d/zz-voltronic-charger.rules
+chmod 0644 /etc/udev/rules.d/zz-voltronic-charger.rules
+
+udevadm control --reload-rules
+udevadm trigger --action=add --sysname-match="$VOLTRONIC_TTY"
+/opt/victronenergy/serial-starter/stop-tty.sh "$VOLTRONIC_TTY"
+```
+
+The `zz-` prefix is intentional: the custom assignment must run after Venus
+`serial-starter.rules`, which otherwise assigns this generic CH340 adapter to
+`cgwacs:default`. Verify the effective property and exclusive ownership:
+
+```sh
+udevadm info --query=property --name="/dev/$VOLTRONIC_TTY" | grep VE_SERVICE
+fuser "/dev/$VOLTRONIC_TTY"
+dbus -y com.victronenergy.charger.voltronic_pi30 /Connected GetValue
+```
+
+The expected results are `VE_SERVICE=ignore`, only the Voltronic driver PID,
+and `/Connected = 1`. If `/` is read-only, run the Venus
+`remount-rw.sh` helper before copying the rule into `/etc`; no remount is needed
+when `mount` already reports `rw`. The backup under `/data` survives firmware
+updates, but an update may remove the active `/etc/udev/rules.d` copy, which
+must then be restored before reloading udev rules.
 
 Deactivation releases the same configured tty through `start-tty.sh`:
 
@@ -344,9 +443,9 @@ sh -n install.sh activate.sh deactivate.sh uninstall.sh serial-port.sh \
 
 The test suite covers protocol framing, generic PI30 identity handling, the
 live King II response, dynamic
-current capabilities, guarded writes, ACK/NAK handling, QPIRI verification,
-mode control, serial pacing, AC/DC publication, mixed-source protection and
-packaging safety.
+current capabilities, guarded writes, ACK/NAK handling, QPIRI and QFLAG
+verification, mode control, serial pacing, AC/DC publication, mixed-source
+protection, custom GUI paths and packaging safety.
 
 ## Known limits
 

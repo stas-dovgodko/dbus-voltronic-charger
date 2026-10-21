@@ -41,6 +41,7 @@ class ControlConfig:
     utility_current_format: str = "auto"
     allow_mode_writes: bool = False
     enabled_charger_source_priority: Optional[int] = None
+    allow_setting_writes: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,11 @@ def load_config(path: str) -> DriverConfig:
                     "enabled_charger_source_priority", ""
                 ).strip()
                 else None
+            ),
+            allow_setting_writes=(
+                control_section.getboolean("allow_setting_writes", False)
+                if control_section is not None
+                else False
             ),
         ),
         power_estimation=PowerEstimationConfig(

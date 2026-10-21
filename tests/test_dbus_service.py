@@ -6,9 +6,9 @@ import unittest
 
 from voltronic_charger.config import load_config
 from voltronic_charger.dbus_service import ChargerDbusService
-from voltronic_charger.models import ChargeCurrentCapabilities
-from voltronic_charger.parser import parse_qpigs_pi30
-from tests.test_parser import DOCUMENTED_SHAPE, KING_II_FIRST_CAPTURE
+from voltronic_charger.models import ChargeCurrentCapabilities, Pi30Flags
+from voltronic_charger.parser import parse_qpigs_pi30, parse_qpiri_settings
+from tests.test_parser import DOCUMENTED_SHAPE, KING_II_FIRST_CAPTURE, QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL
 
 
 AC_ONLY_CHARGING = DOCUMENTED_SHAPE.replace("00000111", "00000001")
@@ -269,6 +269,49 @@ class DbusServiceTest(unittest.TestCase):
         self.assertEqual([1], calls)
         service.set_charger_source_priority(2)
         self.assertEqual(1, service._service.values["/Mode"])
+
+    def test_custom_page_paths_publish_all_settings_and_guarded_callbacks(self):
+        calls = []
+        settings = parse_qpiri_settings(QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL)
+        capabilities = ChargeCurrentCapabilities(
+            utility_limit=30,
+            total_limit=140,
+            selectable_utility_limits=(2, 10, 20, 30),
+            selectable_total_limits=(10, 20, 60, 80, 100, 120, 140),
+            charger_source_priority=2,
+            settings=settings,
+            flags=Pi30Flags(
+                True, False, False, True, False, False, True, True, False
+            ),
+        )
+        service = ChargerDbusService(
+            self._config(True),
+            capabilities=capabilities,
+            setting_writer=lambda name, value: calls.append((name, value)) is None,
+        )
+        values = service._service.values
+        self.assertEqual(0xF0A2, values["/ProductId"])
+        self.assertEqual(56.4, values["/Settings/BatteryBulkVoltage"])
+        self.assertEqual(2, values["/Settings/OutputSourcePriority"])
+        self.assertEqual(48.0, values["/Ratings/BatteryVoltage"])
+        self.assertEqual(230.0, values["/Ratings/OutputVoltage"])
+        self.assertTrue(values["/Settings/BuzzerEnabled"])
+        self.assertIsNone(values["/Settings/StandbyBuzzerEnabled"])
+        self.assertIsNone(values["/Settings/WideAcInputEnabled"])
+        self.assertEqual(1, values["/Protocol/FlagSettingsAvailable"])
+        self.assertEqual(1, values["/Protocol/SettingsWritesEnabled"])
+        arguments = service._service.arguments["/Settings/BatteryBulkVoltage"]
+        self.assertTrue(arguments["writeable"])
+        self.assertTrue(arguments["onchangecallback"]("unused", 55.2))
+        self.assertEqual([("battery_bulk_voltage", 55.2)], calls)
+        flag_arguments = service._service.arguments["/Settings/BuzzerEnabled"]
+        self.assertTrue(flag_arguments["writeable"])
+        self.assertTrue(flag_arguments["onchangecallback"]("unused", 0))
+        self.assertEqual(
+            [("battery_bulk_voltage", 55.2), ("buzzer_enabled", 0)],
+            calls,
+        )
+
 
     def test_disconnect_invalidates_live_values(self):
         service = ChargerDbusService(self._config(True))
