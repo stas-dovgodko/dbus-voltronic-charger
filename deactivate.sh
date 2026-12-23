@@ -49,4 +49,4 @@ if [ -x "$APP_DIR/serial-port.sh" ] && [ -f "$APP_DIR/config.ini" ]; then
 fi
 
 echo "Deactivated $APP_NAME; application files and config were preserved."
-echo "The configured serial port was returned to serial-starter."
+echo "Dedicated udev exclusions are preserved until uninstall."

@@ -83,7 +83,7 @@ chmod 755 "$RC_LOCAL"
 rm -f "$SERVICE_DIR/down"
 svc -u "$SERVICE_LINK"
 echo "Activated $SERVICE_LINK"
-echo "No serial-starter rules or other services were changed."
+echo "The service will check the configured adapter on startup."
 echo "Check: svstat $SERVICE_LINK"
 echo "Logs: tail -f /var/log/$APP_NAME/current"
 
