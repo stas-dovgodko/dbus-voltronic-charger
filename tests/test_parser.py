@@ -10,7 +10,7 @@ from voltronic_charger.parser import (
     parse_qpiri_settings,
     parse_qpiri_charge_limits,
 )
-from voltronic_charger.protocol import ProtocolError
+from voltronic_charger.protocol import ProtocolError, decode_response
 
 
 DOCUMENTED_SHAPE = (
@@ -21,6 +21,12 @@ DOCUMENTED_SHAPE = (
 KING_II_FIRST_CAPTURE = (
     "(000.0 00.0 230.0 49.9 0003 0003 000 365 52.50 000 073 0043 "
     "0000 000.0 00.00 00000 00010000 00 00 00000 010"
+)
+
+# Issue #1: KING-5000, VERFW:00050.05, including the original CRC and CR.
+KING_II_24_FIELD_FRAME = (
+    b"(000.0 00.0 230.1 50.0 0023 0004 000 374 53.20 000 074 0025 "
+    b"0000 100.0 00.00 00000 00010000 00 00 00000 010 0 00 0120\xde\xf6\r"
 )
 
 QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL = (
@@ -41,6 +47,29 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(status.ac_charging)
         self.assertTrue(status.scc_charging)
         self.assertTrue(status.charging)
+
+    def test_king_ii_extended_frame_keeps_classic_field_positions(self):
+        payload = decode_response(KING_II_24_FIELD_FRAME)
+        status = parse_qpigs_pi30(payload)
+        self.assertEqual(parse_qpigs_pi30(payload.rsplit(" ", 3)[0]), status)
+        self.assertEqual(53.2, status.battery_voltage)
+        self.assertEqual("00010000", status.status_bits)
+        self.assertEqual("010", status.extended_status_bits)
+        self.assertFalse(status.charging)
+
+    def test_extended_frame_rejects_malformed_fields_and_other_lengths(self):
+        payload = decode_response(KING_II_24_FIELD_FRAME)
+        for invalid in (
+            payload.rsplit(" ", 1)[0],
+            payload.rsplit(" ", 2)[0],
+            payload + " 0",
+            payload.replace("53.20", "invalid"),
+            payload.replace("00010000", "00010002"),
+            payload.replace("010 ", "01 "),
+            payload.replace("0120", "bad"),
+        ):
+            with self.subTest(payload=invalid), self.assertRaises(ProtocolError):
+                parse_qpigs_pi30(invalid)
 
     def test_requires_exact_field_count_and_bit_widths(self):
         with self.assertRaises(ProtocolError):

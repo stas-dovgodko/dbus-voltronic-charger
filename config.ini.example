@@ -8,7 +8,7 @@ timeout = 2.0
 command_delay = 0.5
 
 [protocol]
-# Use this profile only for a CRC-valid PI30 device with the classic 21-field
+# Use this profile only for a CRC-valid PI30 device with a 21- or 24-field
 # QPIGS response accepted by the one-shot validation.
 profile = pi30
 # Publish QPIGS field 10 as charger output current. Power is calculated once as

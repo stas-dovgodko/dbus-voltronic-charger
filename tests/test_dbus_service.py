@@ -69,6 +69,20 @@ class DbusServiceTest(unittest.TestCase):
         finally:
             os.unlink(handle.name)
 
+    def test_current_limit_text_accepts_cli_strings(self):
+        service = ChargerDbusService(self._config(True))
+        for path, expected in (
+            ("/Settings/ChargeCurrentLimit", "40 A"),
+            ("/Settings/UtilityChargeCurrentLimit", "40 A"),
+            ("/Ac/In/CurrentLimit", "40.0 A"),
+        ):
+            with self.subTest(path=path):
+                formatter = service._service.arguments[path]["gettextcallback"]
+                self.assertEqual(expected, formatter(path, 40))
+                self.assertEqual(expected, formatter(path, "40"))
+                for value in (None, "", "invalid", "NaN", "inf"):
+                    self.assertEqual("", formatter(path, value))
+
     def test_mixed_ac_and_pv_does_not_assign_total_current_to_ac_charger(self):
         service = ChargerDbusService(
             self._config(True),

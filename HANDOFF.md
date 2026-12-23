@@ -3,11 +3,11 @@
 ## Target and repository state
 
 - Tested device: Voltronic King II 5000 on Venus OS v3.80 / Cerbo GX.
-- Supported profile: compatible Voltronic PI30 devices with the strict classic
-  21-field QPIGS shape; model name is not a runtime gate.
+- Supported profile: PI30 with classic 21-field QPIGS or the 24-field King II
+  variant. Model identification is optional.
 - D-Bus class: `com.victronenergy.charger`.
 - Cerbo application: `/data/apps/dbus-voltronic-charger`.
-- Current package version: `0.8.3`.
+- Current package version: `0.8.4`.
 - Dedicated serial port: `/dev/voltronic-charger`.
 
 ## Serial conflict resolution
@@ -43,6 +43,15 @@ The inverter later reported AC-only charging at approximately `49.9 V`,
 `60.0 A`, and `2994 W`. Version 0.6.1 then successfully limited utility
 charging to `20.0 A`; the Venus page showed `49.60 V`, `20.0 A` DC and an
 estimated `4.9 A` AC input current with error code zero.
+
+### King II extended response
+
+[Issue #1](https://github.com/stas-dovgodko/dbus-voltronic-charger/issues/1)
+includes a 24-field capture from a KING-5000 running VERFW:00050.05 on a
+Cerbo GX with Venus OS v3.86. The regression fixture in `tests/test_parser.py`
+preserves the full frame including CRC `DE F6`. The first 21 fields follow
+the classic layout. The trailing `0 00 0120` are checked for decimal digits
+and excluded from telemetry and control calculations.
 
 ## Publication policy
 
@@ -128,13 +137,13 @@ required update sequence is therefore:
 
 ```sh
 /data/apps/dbus-voltronic-charger/deactivate.sh
-cd /data/dbus-voltronic-charger-0.8.3
+cd /data/dbus-voltronic-charger-0.8.4
 ./install.sh
 cd /data/apps/dbus-voltronic-charger
 ./activate.sh --confirm-pi30
 ```
 
-Activation requires explicit `PI30` confirmation, a valid classic 21-field
+Activation requires explicit `PI30` confirmation, a valid 21- or 24-field
 QPIGS sample, a configured device instance, and the Venus Python/D-Bus runtime.
 QMN/model identity is optional metadata.
 
@@ -149,6 +158,8 @@ QMN/model identity is optional metadata.
 
 ## Remaining live validation
 
+- Verify 0.8.4 on the reporting King II with 24-field QPIGS and check the
+  displayed current limit after a Venus CLI write.
 - Compare reported values during PV-only charging.
 - Confirm mixed AC+PV samples invalidate charger DC current/power as designed.
 - Compare estimated AC input power against an external AC meter under several

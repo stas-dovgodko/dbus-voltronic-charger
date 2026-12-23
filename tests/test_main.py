@@ -15,9 +15,10 @@ from voltronic_charger.main import (
 )
 from voltronic_charger.models import ChargeCurrentCapabilities, Pi30Flags
 from voltronic_charger.parser import parse_qpigs_pi30, parse_qpiri_settings
-from voltronic_charger.protocol import ProtocolError
+from voltronic_charger.protocol import ProtocolError, decode_response
 from tests.test_parser import (
     DOCUMENTED_SHAPE,
+    KING_II_24_FIELD_FRAME,
     KING_II_FIRST_CAPTURE,
     QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL,
 )
@@ -190,6 +191,29 @@ class MainIdentificationTest(unittest.TestCase):
         )
         self.assertIsNone(capabilities.flags)
         self.assertEqual(140, capabilities.total_limit)
+
+    def test_extended_qpigs_connects_despite_optional_identity_timeouts(self):
+        client = FakeClient(
+            {
+                "QPI": "(PI30",
+                "QMN": TimeoutError(),
+                "QID": TimeoutError(),
+                "QVFW": TimeoutError(),
+                "QVFW2": TimeoutError(),
+                "QPIGS": decode_response(KING_II_24_FIELD_FRAME),
+                "QPIRI": QPIRI_WITH_30A_UTILITY_AND_140A_TOTAL,
+                "QMCHGCR": "(010 020 140",
+                "QMUCHGCR": "(002 010 030",
+                "QFLAG": ProtocolError("NAK"),
+            }
+        )
+        service = FakeRuntimeService()
+        controller = _RuntimeController(client, runtime_config())
+        controller.attach_service(service)
+        controller.poll()
+        self.assertTrue(controller.connected)
+        self.assertEqual(53.2, service.statuses[-1].battery_voltage)
+        self.assertEqual(30, service.capabilities[-1].utility_limit)
 
     def test_runtime_stays_alive_when_inverter_is_off_then_recovers(self):
         client = FakeClient(

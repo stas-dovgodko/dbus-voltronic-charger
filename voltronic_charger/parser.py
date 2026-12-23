@@ -212,7 +212,7 @@ def _bits(value: str, width: int, name: str) -> str:
 
 
 def parse_qpigs_pi30(payload: str) -> Pi30Status:
-    """Parse the documented classic PI30 QPIGS layout.
+    """Parse classic PI30 QPIGS with or without the King II extension.
 
     This parser must not be auto-selected merely from the inverter model name.
     The caller has to select the `pi30` profile after live identification.
@@ -221,10 +221,13 @@ def parse_qpigs_pi30(payload: str) -> Pi30Status:
     if not payload.startswith("("):
         raise ProtocolError("QPIGS response does not start with '('")
     fields = payload[1:].split()
-    if len(fields) != 21:
+    if len(fields) not in (21, 24):
         raise ProtocolError(
-            "PI30 QPIGS requires exactly 21 fields; received {}".format(len(fields))
+            "PI30 QPIGS requires 21 or 24 fields; received {}".format(len(fields))
         )
+    # KING-5000 VERFW:00050.05 appends three fields of unknown meaning.
+    if len(fields) == 24 and not all(field.isdecimal() for field in fields[21:]):
+        raise ProtocolError("PI30 QPIGS extension fields must contain only digits")
 
     return Pi30Status(
         grid_voltage=_number(fields[0], float, "grid voltage"),
