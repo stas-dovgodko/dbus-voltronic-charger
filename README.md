@@ -32,8 +32,14 @@ Runtime compatibility is based on protocol responses, not a hard-coded model
 name. The driver requires:
 
 - `QPI=PI30`;
-- a CRC-valid classic 21-field `QPIGS` response accepted by the strict parser;
+- a CRC-valid `QPIGS` response with 21 or 24 fields;
 - 2400 baud, 8N1 serial communication.
+
+Version 0.8.4 supports the 24-field response captured on an Axpert King II
+5k (`KING-5000`, `VERFW:00050.05`) in [issue #1](https://github.com/stas-dovgodko/dbus-voltronic-charger/issues/1).
+Both layouts use the same first 21 fields. The driver checks that the three
+extra fields contain only digits and ignores their values because their
+meaning is unknown. Both layouts use the existing `pi30` profile.
 
 `QMN`, `QID` and firmware inquiries are optional identity metadata. A missing
 or different `QMN` value does not block telemetry. Current and Mode controls
@@ -165,7 +171,7 @@ reliably. This avoids fabricated values and double counting.
 
 ### Estimated AC input
 
-Classic 21-field PI30 QPIGS does not report measured AC input current or power.
+The shared PI30 QPIGS fields do not report measured AC input current or power.
 For AC-only charging the driver estimates them as:
 
 ```text
@@ -224,6 +230,9 @@ For an exact battery-side limit, write the DC extension directly:
 dbus -y com.victronenergy.charger.voltronic_pi30 \
   /Settings/UtilityChargeCurrentLimit SetValue 20
 ```
+
+The driver formats numeric strings from the Venus `dbus` CLI with the same
+units and precision as numeric values. All write checks still apply.
 
 PI30 families use two observed utility-current command forms:
 `MUCHGCnnn` and `MUCHGCmnnn`, where `m` is the parallel unit. With
@@ -297,21 +306,21 @@ installations retain their configured product/custom/service names because
 
 ## Fresh installation on Cerbo
 
-Place `dist/dbus-voltronic-charger-0.8.3.tar.gz` in `/data` on the Cerbo.
+Place `dist/dbus-voltronic-charger-0.8.4.tar.gz` in `/data` on the Cerbo.
 For a published build you can also download it directly on the GX:
 
 ```sh
 cd /data
-wget -O dbus-voltronic-charger-0.8.3.tar.gz \
-  https://raw.githubusercontent.com/stas-dovgodko/dbus-voltronic-charger/main/dist/dbus-voltronic-charger-0.8.3.tar.gz
+wget -O dbus-voltronic-charger-0.8.4.tar.gz \
+  https://raw.githubusercontent.com/stas-dovgodko/dbus-voltronic-charger/main/dist/dbus-voltronic-charger-0.8.4.tar.gz
 ```
 
 Extract and install the package:
 
 ```sh
 cd /data
-tar -xzf dbus-voltronic-charger-0.8.3.tar.gz
-cd dbus-voltronic-charger-0.8.3
+tar -xzf dbus-voltronic-charger-0.8.4.tar.gz
+cd dbus-voltronic-charger-0.8.4
 chmod +x install.sh activate.sh deactivate.sh uninstall.sh serial-port.sh
 ./install.sh
 ```
@@ -350,7 +359,7 @@ the installed version first, then run the new installer:
 cd /data/apps/dbus-voltronic-charger
 ./deactivate.sh
 
-cd /data/dbus-voltronic-charger-0.8.3
+cd /data/dbus-voltronic-charger-0.8.4
 ./install.sh
 
 cd /data/apps/dbus-voltronic-charger
@@ -450,19 +459,18 @@ for f in *.sh service/run service/log/run; do sh -n "$f" || exit 1; done
 ```
 
 The test suite covers protocol framing, generic PI30 identity handling, the
-live King II response, dynamic
-current capabilities, guarded writes, ACK/NAK handling, QPIRI and QFLAG
+21- and 24-field King II captures, CLI value formatting, dynamic current
+capabilities, guarded writes, ACK/NAK handling, QPIRI and QFLAG
 verification, mode control, serial pacing, AC/DC publication, mixed-source
 protection, custom GUI paths and packaging safety.
 
 ## Known limits
 
 - AC input current and power are estimates, not measurements.
-- AC+SCC charging cannot be split with the confirmed 21-field QPIGS response.
+- The shared QPIGS fields cannot separate AC and SCC charging currents.
 - `/Ac/In/CurrentLimit` is a charger-only AC budget; it does not include loads
   supplied through the inverter AC output.
-- The runtime requires `PI30` and the supported classic 21-field QPIGS shape;
-  other PI30 response layouts need a separate parser profile.
+- The parser rejects QPIGS responses with any field count other than 21 or 24.
 
 See [HANDOFF.md](HANDOFF.md) for captured protocol evidence and remaining live
 validation notes.

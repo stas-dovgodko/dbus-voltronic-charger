@@ -82,7 +82,7 @@ class ChargeCurrentCapabilities:
 
 @dataclass(frozen=True)
 class Pi30Status:
-    """Classic 21-token QPIGS response from a compatible PI30 device."""
+    """The 21 shared telemetry fields of supported PI30 QPIGS responses."""
 
     grid_voltage: float
     grid_frequency: float

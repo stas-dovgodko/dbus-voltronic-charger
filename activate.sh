@@ -12,7 +12,7 @@ VELIB_PYTHON="/opt/victronenergy/dbus-systemcalc-py/ext/velib_python"
 
 if [ "${1:-}" != "--confirm-pi30" ] || [ "$#" -ne 1 ]; then
     echo "Usage: $0 --confirm-pi30" >&2
-    echo "Run only after a CRC-valid probe confirms the classic 21-field PI30 layout." >&2
+    echo "Run only after a CRC-valid probe confirms a supported 21- or 24-field PI30 QPIGS response." >&2
     exit 2
 fi
 

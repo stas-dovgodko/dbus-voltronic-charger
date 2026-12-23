@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import platform
 import sys
@@ -82,9 +83,14 @@ def _load_vedbus():
 
 def _format_value(unit: str, decimals: int):
     def formatter(_path, value):
-        if value is None:
+        # The Venus dbus CLI can pass numeric SetValue arguments as strings.
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
             return ""
-        return ("{:0." + str(decimals) + "f} {} ").format(value, unit).strip()
+        if not math.isfinite(number):
+            return ""
+        return f"{number:.{decimals}f} {unit}".strip()
 
     return formatter
 
