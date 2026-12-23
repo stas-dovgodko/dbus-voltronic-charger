@@ -1,6 +1,6 @@
 [serial]
-# The current Voltronic connection is /dev/ttyUSB1. This remains configurable;
-# a verified by-id or by-path link may be used without changing the driver.
+# Example only. Verify the adapter before activation. For a dedicated USB
+# port use /dev/voltronic-charger with the saved rule described in README.md.
 port = /dev/ttyUSB1
 baudrate = 2400
 timeout = 2.0

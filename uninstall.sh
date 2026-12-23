@@ -16,6 +16,10 @@ if [ ! -d "$APP_DIR" ]; then
 fi
 
 "$APP_DIR/deactivate.sh"
+PYTHONPATH="$APP_DIR" /usr/bin/python3 -c '
+from voltronic_charger.serial_port import remove_owned_links
+remove_owned_links()
+'
 if [ -L "$GUI_APP_LINK" ]; then
     actual=$(readlink -f "$GUI_APP_LINK" 2>/dev/null || true)
     expected=$(readlink -f "$APP_DIR" 2>/dev/null || true)

@@ -6,8 +6,10 @@ on:
 
 jobs:
   unit:
-    runs-on: ubuntu-latest
+    # setup-python still provides Python 3.8 on Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.8", "3.12"]
     steps:
@@ -16,7 +18,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m unittest discover -s tests -v
-      - run: >-
-          sh -n install.sh activate.sh deactivate.sh uninstall.sh
-          service/run service/log/run
+      - run: |
+          for file in *.sh service/run service/log/run; do
+            sh -n "$file" || exit 1
+          done
 

@@ -7,43 +7,21 @@
   21-field QPIGS shape; model name is not a runtime gate.
 - D-Bus class: `com.victronenergy.charger`.
 - Cerbo application: `/data/apps/dbus-voltronic-charger`.
-- Serial port: required configuration, currently `/dev/ttyUSB1`.
-- Inverter adapter: CH340/CH341 `1a86:7523`.
-- Pylontech: separate PL2303 adapter on `/dev/ttyUSB0`; never target it.
-- Current package version: `0.8.2`.
+- Current package version: `0.8.3`.
+- Dedicated serial port: `/dev/voltronic-charger`.
 
 ## Serial conflict resolution
 
-The first probe had truncated replies because Venus services also held
-`/dev/ttyUSB1`. On Venus OS v3.80 the scoped command is:
+On Venus OS v3.87 a CH340 adapter used by Voltronic appeared on ttyUSB0 and
+the separate battery adapter on ttyUSB1. Numbered ports can change. Match the
+saved VID, PID and physical ID_PATH_TAG before replaying a USB event.
+The Venus serial-starter process held a logical lock even while the excluded
+adapter was idle. A scoped check for the alias, exclusion and idle port restored
+live telemetry without modifying the lock or restarting serial-starter.
 
-```sh
-/opt/victronenergy/serial-starter/stop-tty.sh ttyUSB1
-```
-
-That script removes only `/dev/serial-starter/ttyUSB1` and stops services whose
-name matches that tty. The image has no `timeout` binary, so `serial-port.sh`
-wraps the matching `stop-tty.sh`/`start-tty.sh` call in a 15-second POSIX-shell
-watchdog. It derives the tty from `serial.port`; no Pylontech port is embedded.
-
-After the scoped stop, `fuser /dev/ttyUSB1` reported no owner, the ttyUSB1
-services were down, and clean protocol frames were obtained.
-
-A later inverter/USB recovery reproduced the conflict: `fuser` showed both the
-Voltronic Python process and `vedirect-dbus` reading `/dev/ttyUSB1`. The driver
-remained alive and retried internally, but QPIGS frames were split or timed out
-until the scoped `stop-tty.sh ttyUSB1` call removed the competing reader.
-
-The live CH340 adapter has no unique `ID_SERIAL_SHORT`, so the persistent fix
-uses its live `ID_PATH_TAG` plus `1a86:7523` in a late-sorted udev rule. The
-active rule is `/etc/udev/rules.d/zz-voltronic-charger.rules`; its recoverable
-copy is `/data/apps/dbus-voltronic-charger/udev/zz-voltronic-charger.rules`.
-The `zz-` prefix is required because the stock `serial-starter.rules` maps the
-generic CH340 ID to `cgwacs:default`. After reload and a tty-scoped trigger,
-`udevadm info` reported `VE_SERVICE=ignore`, `fuser` reported only the driver,
-and `/Connected` returned `1`. The adapter must remain in the same physical USB
-port. A Venus firmware update may replace the `/etc` rule; restore it from the
-`/data` copy and reload udev rules.
+Version 0.8.3 also restores the saved udev rule via /run when /etc is replaced.
+This recovery path has simulated coverage and still needs a firmware-upgrade
+check on hardware. See README.md for the rule and migration procedure.
 
 ## Confirmed protocol evidence
 
@@ -150,7 +128,7 @@ required update sequence is therefore:
 
 ```sh
 /data/apps/dbus-voltronic-charger/deactivate.sh
-cd /data/dbus-voltronic-charger-0.8.2
+cd /data/dbus-voltronic-charger-0.8.3
 ./install.sh
 cd /data/apps/dbus-voltronic-charger
 ./activate.sh --confirm-pi30
@@ -162,7 +140,7 @@ QMN/model identity is optional metadata.
 
 ## Verification status
 
-- 83 unit tests pass.
+- Run the unit and serial lifecycle tests using the commands in README.md.
 - `compileall` passes.
 - POSIX syntax checks pass for installation, activation, serial lifecycle and
   service scripts.

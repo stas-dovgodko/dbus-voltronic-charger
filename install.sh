@@ -104,7 +104,7 @@ install_gui_v2_plugin() {
     if [ -f "$compiler" ] && [ -x /usr/bin/python3 ]; then
         if (cd "$plugin_source" && /usr/bin/python3 "$compiler" \
             --name VoltronicCharger \
-            --version 0.8.2 \
+            --version 0.8.3 \
             --min-required-version v1.2.13 \
             --devicelist 0xF0A2 VoltronicCharger.qml "Voltronic inverter settings"); then
             cp "$plugin_json" "$plugin_output"

@@ -48,12 +48,12 @@ those are unavailable and controls are disabled, telemetry can still run.
 - Serial speed: 2400 baud, 8N1.
 - Venus OS: v3.80 on Cerbo GX.
 - Application directory: `/data/apps/dbus-voltronic-charger`.
-- Configured inverter port: `/dev/ttyUSB1`.
+- Dedicated inverter alias: `/dev/voltronic-charger`.
 - Tested adapter: CH340/CH341, VID:PID `1a86:7523`.
 
-The serial port is mandatory configuration. The driver never guesses another
-port and its lifecycle scripts operate only on the configured tty. In the
-confirmed installation, Pylontech remains on `/dev/ttyUSB0` and is not touched.
+The serial port is mandatory. TTY numbers in the examples can change on boot.
+Verify the physical adapter before using a numbered port. See
+[dedicated USB setup](#persistent-serial-starter-exclusion) for firmware recovery.
 
 ## Required RS-232 connection
 
@@ -91,7 +91,7 @@ for the exact inverter model. Never connect an inverter communication socket
 to the Cerbo Ethernet port merely because both use an RJ45 connector.
 
 The confirmed King II installation uses a CH340/CH341-based USB serial cable
-that appears as `1a86:7523` and `/dev/ttyUSB1`. The USB chipset identifier alone
+that reports `1a86:7523`. The USB chipset identifier alone
 does not prove that an adapter provides RS-232 voltage levels; a bare CH340 TTL
 module and a finished USB-to-RS232 cable can report the same chipset.
 
@@ -297,14 +297,21 @@ installations retain their configured product/custom/service names because
 
 ## Fresh installation on Cerbo
 
-Download and extract the packaged release:
+Place `dist/dbus-voltronic-charger-0.8.3.tar.gz` in `/data` on the Cerbo.
+For a published build you can also download it directly on the GX:
 
 ```sh
 cd /data
-wget -O dbus-voltronic-charger-0.8.2.tar.gz \
-  https://raw.githubusercontent.com/stas-dovgodko/dbus-voltronic-charger/main/dist/dbus-voltronic-charger-0.8.2.tar.gz
-tar -xzf dbus-voltronic-charger-0.8.2.tar.gz
-cd dbus-voltronic-charger-0.8.2
+wget -O dbus-voltronic-charger-0.8.3.tar.gz \
+  https://raw.githubusercontent.com/stas-dovgodko/dbus-voltronic-charger/main/dist/dbus-voltronic-charger-0.8.3.tar.gz
+```
+
+Extract and install the package:
+
+```sh
+cd /data
+tar -xzf dbus-voltronic-charger-0.8.3.tar.gz
+cd dbus-voltronic-charger-0.8.3
 chmod +x install.sh activate.sh deactivate.sh uninstall.sh serial-port.sh
 ./install.sh
 ```
@@ -343,7 +350,7 @@ the installed version first, then run the new installer:
 cd /data/apps/dbus-voltronic-charger
 ./deactivate.sh
 
-cd /data/dbus-voltronic-charger-0.8.2
+cd /data/dbus-voltronic-charger-0.8.3
 ./install.sh
 
 cd /data/apps/dbus-voltronic-charger
@@ -356,68 +363,70 @@ The installer creates a timestamped backup and preserves `config.ini`.
 
 ## Serial ownership
 
-Before each start, `serial-port.sh acquire` resolves the configured path to its
-tty basename and calls Venus `stop-tty.sh` for that tty only. Venus OS v3.80
-does not provide `timeout`, so the project uses a bounded POSIX-shell watchdog.
-It does not stop global `serial-starter` or target another USB adapter.
+Ordinary TTYs and by-id/by-path links continue to use the Venus stop/start
+helpers for that TTY with a 15-second watchdog. A dedicated alias uses the
+saved adapter identity instead. Neither mode restarts global serial-starter.
 
 ### Persistent serial-starter exclusion
 
-Venus can claim an adapter again after a USB hotplug even when the driver
-released it from `serial-starter` during service startup. Multiple readers on
-the same tty cause timeouts, truncated replies, and responses without the final
-carriage return. Confirm contention before changing any rules:
+Version 0.8.3 restores the rule for `port = /dev/voltronic-charger` when the
+supervised service starts. Existing installations with the rule below can
+update without recreating it. Keep the adapter in its original USB socket.
+
+On a fresh installation, first verify the inverter on its current TTY using
+the PI30 check above. Stop the Voltronic service before changing its port.
+Set `VOLTRONIC_TTY` to that verified device. The example requires the tested
+CH340 adapter and refuses to overwrite an existing saved rule.
 
 ```sh
-fuser /dev/ttyUSB1
-ps | grep -E '[t]tyUSB1|[v]edirect-dbus|[v]oltronic_charger'
-```
-
-The confirmed CH340/CH341 adapter reports `1a86:7523` but no unique
-`ID_SERIAL_SHORT`. Do not ignore every adapter with the generic model name or
-USB ID. Instead, derive `ID_PATH_TAG` from the live Voltronic tty and keep the
-adapter in that physical Cerbo USB port:
-
-```sh
+cd /data/apps/dbus-voltronic-charger
 VOLTRONIC_TTY=ttyUSB1
-VOLTRONIC_PATH_TAG=$(
-    udevadm info --query=property --name="/dev/$VOLTRONIC_TTY" |
-        sed -n 's/^ID_PATH_TAG=//p'
+(
+    set -eu
+    props=$(udevadm info --query=property --name="/dev/$VOLTRONIC_TTY")
+    echo "$props" | grep -qx 'ID_VENDOR_ID=1a86'
+    echo "$props" | grep -qx 'ID_MODEL_ID=7523'
+    tag=$(echo "$props" | sed -n 's/^ID_PATH_TAG=//p')
+    case "$tag" in ''|*[!A-Za-z0-9_.:+-]*) exit 1 ;; esac
+    mkdir -p udev
+    set -C
+    printf '%s\n' \
+      "ACTION==\"add\", SUBSYSTEM==\"tty\", ENV{ID_BUS}==\"usb\", ENV{ID_VENDOR_ID}==\"1a86\", ENV{ID_MODEL_ID}==\"7523\", ENV{ID_PATH_TAG}==\"$tag\", ENV{VE_SERVICE}=\"ignore\", SYMLINK+=\"voltronic-charger\"" \
+      > udev/zz-voltronic-charger.rules
 )
-test -n "$VOLTRONIC_PATH_TAG" || exit 1
-
-mkdir -p /data/apps/dbus-voltronic-charger/udev
-printf '%s\n' \
-  "ACTION==\"add\", SUBSYSTEM==\"tty\", ENV{ID_BUS}==\"usb\", ENV{ID_VENDOR_ID}==\"1a86\", ENV{ID_MODEL_ID}==\"7523\", ENV{ID_PATH_TAG}==\"$VOLTRONIC_PATH_TAG\", ENV{VE_SERVICE}=\"ignore\"" \
-  > /data/apps/dbus-voltronic-charger/udev/zz-voltronic-charger.rules
-
-cp /data/apps/dbus-voltronic-charger/udev/zz-voltronic-charger.rules \
-  /etc/udev/rules.d/zz-voltronic-charger.rules
-chmod 0644 /etc/udev/rules.d/zz-voltronic-charger.rules
-
-udevadm control --reload-rules
-udevadm trigger --action=add --sysname-match="$VOLTRONIC_TTY"
-/opt/victronenergy/serial-starter/stop-tty.sh "$VOLTRONIC_TTY"
 ```
 
-The `zz-` prefix is intentional: the custom assignment must run after Venus
-`serial-starter.rules`, which otherwise assigns this generic CH340 adapter to
-`cgwacs:default`. Verify the effective property and exclusive ownership:
+Inspect the saved rule before continuing. An older exclusion-only rule also
+needs the final `SYMLINK+="voltronic-charger"` assignment. If an independent
+copy exists in `/etc/udev/rules.d`, keep its contents identical to the saved
+rule. The driver refuses conflicting files. Set `port = /dev/voltronic-charger`
+in the `[serial]` section of `config.ini`, then activate and check:
 
 ```sh
-udevadm info --query=property --name="/dev/$VOLTRONIC_TTY" | grep VE_SERVICE
-fuser "/dev/$VOLTRONIC_TTY"
+./activate.sh --confirm-pi30
+sleep 20
+ls -l /dev/voltronic-charger
+udevadm info -q property -n /dev/voltronic-charger | grep VE_SERVICE
+fuser /dev/voltronic-charger
 dbus -y com.victronenergy.charger.voltronic_pi30 /Connected GetValue
 ```
 
-The expected results are `VE_SERVICE=ignore`, only the Voltronic driver PID,
-and `/Connected = 1`. If `/` is read-only, run the Venus
-`remount-rw.sh` helper before copying the rule into `/etc`; no remount is needed
-when `mount` already reports `rw`. The backup under `/data` survives firmware
-updates, but an update may remove the active `/etc/udev/rules.d` copy, which
-must then be restored before reloading udev rules.
+Expect `VE_SERVICE=ignore`, only the driver PID, and `/Connected = 1` after
+the inverter answers. Use the configured service name if customized.
 
-Deactivation releases the same configured tty through `start-tty.sh`:
+The service uses the existing boot hook in `/data/rc.local`. If firmware removed
+the rule from `/etc`, it links the saved rule into the
+[udev runtime rules directory](https://man7.org/linux/man-pages/man7/udev.7.html)
+under `/run` without remounting the root filesystem. It replays an add event
+only for a single matching VID, PID and physical path when classification is
+missing or stale. A busy port, pending serial-starter activation, wrong alias,
+missing rule, or ambiguous device blocks startup. Supervision retries when the
+adapter returns. The driver leaves Venus lock files untouched.
+
+Deactivation preserves a dedicated exclusion. Uninstall removes only links
+pointing to the application's own rule. Independently copied rules remain
+under administrator control. Reconnect the USB adapter after removing an
+exclusion to return it to normal probing.
 
 ```sh
 /data/apps/dbus-voltronic-charger/deactivate.sh
@@ -437,8 +446,7 @@ instead of recursively deleting it.
 ```sh
 python3 -m unittest discover -s tests -v
 python3 -m compileall -q voltronic_charger
-sh -n install.sh activate.sh deactivate.sh uninstall.sh serial-port.sh \
-  service/run service/log/run
+for f in *.sh service/run service/log/run; do sh -n "$f" || exit 1; done
 ```
 
 The test suite covers protocol framing, generic PI30 identity handling, the
